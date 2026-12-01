@@ -13,7 +13,7 @@ import bluesky.plans as bp
 # from bluesky.callbacks.best_effort import BestEffortCallback
 from bluesky.run_engine import RunEngine, call_in_bluesky_event_loop
 from bluesky.utils import ProgressBarManager
-from bluesky_tiled_plugins import TiledWriter
+from bluesky_tiled_plugins import BufferingWrapper, TiledWriter
 from IPython.core.getipython import get_ipython
 from IPython.terminal.interactiveshell import TerminalInteractiveShell
 from nslsii.ophyd_async.providers import NSLS2PathProvider
@@ -65,8 +65,8 @@ else:
         "/tmp/xpd_tools", api_key="xpd_tools", readable_storage="/tmp/xpd_tools"
     )
 
-# Setup writing to the database
-tw = TiledWriter(tiled_writing_client)
+# Setup writing to the database, buffered so Tiled latency does not block acquisition
+tw = BufferingWrapper(TiledWriter(tiled_writing_client))
 RE.subscribe(tw)
 
 # Setup BEC

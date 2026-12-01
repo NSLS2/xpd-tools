@@ -125,9 +125,10 @@ if not XPDTOOLS_RUNNING_IN_CI:
         "https://tiled.nsls2.bnl.gov",
         api_key=os.environ.get("TILED_BLUESKY_WRITING_API_KEY_XPDD", ""),
     )["xpdd"]["migration"]
-    tw = TiledWriter(
-        tiled_writing_client,
-    )
+    # Buffered so Tiled latency does not block acquisition. No backup_directory
+    # until TILED_BACKUP_ROOT is writable by xf28id2, the account this runs as:
+    # TiledWriter creates the backup directory at every run start.
+    tw = BufferingWrapper(TiledWriter(tiled_writing_client))
 
 else:
     # When testing, spin up an in-process tiled server, and use that instead
