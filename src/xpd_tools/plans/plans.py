@@ -1,10 +1,14 @@
 """Acquisition plans for XPD beamline at NSLS-II."""
 
 import logging
+from collections.abc import Generator
+from typing import Any
 
 import bluesky.plan_stubs as bps
+from bluesky.utils import Msg
 from ophyd_async.core import (
     DetectorTrigger,
+    FlyMotorInfo,
     TriggerInfo,
 )
 from ophyd_async.epics.adcore import AreaDetector
@@ -14,7 +18,10 @@ from xpd_tools.detectors.utils import get_detector_acq_times
 
 from ..flyers import (
     SingleAxisFlyableLogic,
+    SingleAxisFlyscanInfo,
+    TtlRoute,
     construct_fly_info_models,
+    default_ttl_out,
 )
 from ..motors import FlyscanMotor
 
@@ -41,48 +48,60 @@ def _fits_counter_range(
     )
 
 
-def single_axis_flyscan(
-    detectors: list[AreaDetector],
+def compute_flyscan_models(
     panda: HDFPanda,
     motor: FlyscanMotor,
-    num_images: int = 1801,
-    start: float = 0.0,
-    stop: float = 180.0,
-    stream_name: str = "tomo",
+    num_pulses: int,
+    max_exposure_time: float,
+    start: float,
+    stop: float,
     acq_time_overhead: float = 0.001,
     time_based: bool = False,
-):
-    """Perform a single axis flyscan with the given detectors, PandABox, and motor.
+    position_dataset_name: str = "Angle",
+    position_dataset_units: str = "deg",
+) -> Generator[Msg, Any, tuple[SingleAxisFlyscanInfo, FlyMotorInfo]]:
+    """Read the motor and PandA, and build the flyer and motor models for a flyscan.
+
+    Refuses an encoder that resets on the index mark, and re-zeroes the PandA
+    encoder counter if the scan would overflow its 32 bit range.
 
     Parameters
     ----------
-    detectors : list[AreaDetector]
-        list of standard detectors to use in the scan
     panda : HDFPanda
-        HDFPanda to use for triggering the detectors and motor
+        PandA producing the triggers.
     motor : FlyscanMotor
-        Flyable motor, such as a RotationMotor, to use for the scan
-    num_images : int, optional
-        Number of images to acquire, by default 1801
-    start : float, optional
-        Start motor position of the scan, by default 0.0
-    stop : float, optional
-        Stop motor position of the scan, by default 180.0
-    stream_name : str, optional
-        Name of the data stream, by default "tomo"
-    acq_time_overhead : float, optional
-        Overhead time for acquisition for each frame in seconds, by default 0.001
-    flyscan_type : SingleAxisFlyscanType, default SingleAxisFlyscanType.POSITION_BASED
-        Type of flyscan to perform, by default SingleAxisFlyscanType.POSITION_BASED
+        Motor to fly; its ``panda_encoder`` selects the INENC/CALC blocks.
+    num_pulses : int
+        Number of trigger pulses (exposures) in the scan.
+    max_exposure_time : float
+        Longest exposure time of the detectors, in seconds.
+    start : float
+        Start position of the scan.
+    stop : float
+        Stop position of the scan.
+    acq_time_overhead : float, default 0.001
+        Time added to each exposure, in seconds.
+    time_based : bool, default False
+        Triggers equally spaced in time if True, otherwise in position.
+    position_dataset_name : str, default "Angle"
+        Name of the PandA dataset holding the captured motor position.
+    position_dataset_units : str, default "deg"
+        Units of the captured motor position.
+
+    Returns
+    -------
+    tuple[SingleAxisFlyscanInfo, FlyMotorInfo]
+        The models to prepare the flyer and the motor with.
+
+    Raises
+    ------
+    ValueError
+        If the encoder resets on the index mark, or the scan is too long for the
+        PandA counter.
     """
-    all_detectors = [*detectors, panda]
     panda_encoder = motor.panda_encoder
     inenc = panda.inenc[panda_encoder]  # type: ignore
     calc = panda.calc[panda_encoder]  # type: ignore
-
-    # Construct ephemeral flyer for the single axis flyscan
-    single_axis_panda_flyer = SingleAxisFlyableLogic(panda, panda_encoder).with_device()
-    all_devices = [*all_detectors, single_axis_panda_flyer, motor]
 
     reset_on_z = yield from bps.rd(inenc.rst_on_z)
     if reset_on_z == "1":
@@ -101,23 +120,10 @@ def single_axis_flyscan(
     max_velocity = yield from bps.rd(motor.max_velocity)
     acceleration_time = yield from bps.rd(motor.acceleration_time)
 
-    acquisition_periods = yield from get_detector_acq_times(detectors)
-    max_acq_period = max(acquisition_periods)
-
-    det_trigger_info = TriggerInfo(
-        number_of_events=num_images,
-        trigger=DetectorTrigger.EXTERNAL_EDGE,
-    )
-
-    panda_trigger_info = TriggerInfo(
-        number_of_events=num_images,
-        trigger=DetectorTrigger.EXTERNAL_LEVEL,
-    )
-
     def fly_info_models(current_encoder_value: int):
         return construct_fly_info_models(
-            num_pulses=num_images,
-            max_exposure_time=max_acq_period,
+            num_pulses=num_pulses,
+            max_exposure_time=max_exposure_time,
             start_position=start,
             stop_position=stop,
             max_motor_velocity=max_velocity,
@@ -126,6 +132,8 @@ def single_axis_flyscan(
             current_encoder_value=current_encoder_value,
             acq_time_overhead=acq_time_overhead,
             time_based=time_based,
+            position_dataset_name=position_dataset_name,
+            position_dataset_units=position_dataset_units,
         )
 
     flyer_info, motor_info = fly_info_models(current_panda_encoder_value)
@@ -159,6 +167,92 @@ def single_axis_flyscan(
             raise ValueError(
                 f"Scan from {start} to {stop} is too long for the 32 bit PandA counter."
             )
+    return flyer_info, motor_info
+
+
+def single_axis_flyscan(
+    detectors: list[AreaDetector],
+    panda: HDFPanda,
+    motor: FlyscanMotor,
+    num_images: int = 1801,
+    start: float = 0.0,
+    stop: float = 180.0,
+    stream_name: str = "tomo",
+    acq_time_overhead: float = 0.001,
+    time_based: bool = False,
+):
+    """Perform a single axis flyscan with the given detectors, PandABox, and motor.
+
+    Parameters
+    ----------
+    detectors : list[AreaDetector]
+        list of standard detectors to use in the scan
+    panda : HDFPanda
+        HDFPanda to use for triggering the detectors and motor
+    motor : FlyscanMotor
+        Flyable motor, such as a RotationMotor, to use for the scan
+    num_images : int, optional
+        Number of images to acquire, by default 1801
+    start : float, optional
+        Start motor position of the scan, by default 0.0
+    stop : float, optional
+        Stop motor position of the scan, by default 180.0
+    stream_name : str, optional
+        Name of the data stream, by default "tomo"
+    acq_time_overhead : float, optional
+        Overhead time for acquisition for each frame in seconds, by default 0.001
+    time_based : bool, optional
+        Triggers equally spaced in time rather than position, by default False
+
+    Raises
+    ------
+    ValueError
+        If a detector has no default TTL output, or the scan doesn't fit the
+        PandA's encoder counts.
+
+    Notes
+    -----
+    Every detector is triggered on every pulse, from the TTL output its kind is
+    wired to (:data:`~xpd_tools.flyers.DEFAULT_TTL_OUT`).
+    """
+    ttl_routes = []
+    for det in detectors:
+        ttl_out = default_ttl_out(det)
+        if ttl_out is None:
+            raise ValueError(f"{det.name} has no default PandA TTL output.")
+        ttl_routes.append(TtlRoute(ttl_out=ttl_out))
+    all_detectors = [*detectors, panda]
+
+    # Construct ephemeral flyer for the single axis flyscan
+    single_axis_panda_flyer = SingleAxisFlyableLogic(
+        panda, motor.panda_encoder
+    ).with_device()
+    all_devices = [*all_detectors, single_axis_panda_flyer, motor]
+
+    acquisition_periods = yield from get_detector_acq_times(detectors)
+    max_acq_period = max(acquisition_periods)
+
+    det_trigger_info = TriggerInfo(
+        number_of_events=num_images,
+        trigger=DetectorTrigger.EXTERNAL_EDGE,
+    )
+
+    panda_trigger_info = TriggerInfo(
+        number_of_events=num_images,
+        trigger=DetectorTrigger.EXTERNAL_LEVEL,
+    )
+
+    flyer_info, motor_info = yield from compute_flyscan_models(
+        panda,
+        motor,
+        num_pulses=num_images,
+        max_exposure_time=max_acq_period,
+        start=start,
+        stop=stop,
+        acq_time_overhead=acq_time_overhead,
+        time_based=time_based,
+    )
+    flyer_info = flyer_info.model_copy(update={"ttl_routes": ttl_routes})
 
     _md = {
         "detectors": [det.name for det in detectors],

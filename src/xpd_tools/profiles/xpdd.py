@@ -1,7 +1,6 @@
 """XPD-D Bluesky profile for the 28-ID-2 beamline at NSLS-II."""
 
 import os
-from pathlib import PurePosixPath
 
 # Remove PYEPICS_LIBCA set by the conda epics-base activation script.
 # It points to conda's libca.so which conflicts with epicscorelibs' libca.so
@@ -10,15 +9,21 @@ from pathlib import PurePosixPath
 os.environ.pop("PYEPICS_LIBCA", None)
 
 from datetime import datetime
+from pathlib import PurePosixPath
 
 import bluesky.plan_stubs as bps
 import bluesky.plans as bp
 from bluesky.callbacks.best_effort import BestEffortCallback
-from bluesky.run_engine import RunEngine, call_in_bluesky_event_loop
+from bluesky.run_engine import (
+    RunEngine,
+    autoawait_in_bluesky_event_loop,
+    call_in_bluesky_event_loop,  # noqa: F401 - operator namespace
+)
 from bluesky.utils import ProgressBarManager
 from bluesky_tiled_plugins import BufferingWrapper, TiledWriter
 from IPython.core.getipython import get_ipython
 from IPython.terminal.interactiveshell import TerminalInteractiveShell
+from nslsii.ophyd_async.devices import Xspress3Detector, Xspress3HDFWriterFactory
 from nslsii.ophyd_async.providers import NSLS2PathProvider
 from nslsii.sync_experiment import sync_experiment
 from ophyd_async.core import (
@@ -36,6 +41,9 @@ from xpd_tools.detectors.pilatus4 import Pilatus4Detector
 from xpd_tools.motors import RotationMotor
 from xpd_tools.plans import *
 from xpd_tools.psylotech import Psylotech
+from xpd_tools.shutter import FastShutter, Shutter
+from xpd_tools.tomo import *
+from xpd_tools.tomo import LastDarkFlatUIDTracker
 from xpd_tools.utils import (
     ProposalIDPrompt,
     initialize_run_engine,
@@ -68,7 +76,7 @@ XPDTOOLS_RUNNING_IN_CI = (
     os.environ.get("XPDTOOLS_RUNNING_IN_CI", "false").lower() == "true"
 )
 
-TILED_BACKUP_ROOT = "/nsls2/data/xpd/xpdd/shared/config/bluesky/tiled_backup"
+TILED_BACKUP_ROOT = "/nsls2/data/xpd-new/xpdd/shared/config/bluesky/tiled_backup"
 TILED_LOCAL_BACKUP_ROOT = "/tmp/bluesky-docs"
 
 os.environ["REDIS_HOST"] = "xf28id2-xpdd-redis1.nsls2.bnl.gov"
@@ -139,12 +147,14 @@ RE.subscribe(tw)
 bec = BestEffortCallback()
 RE.subscribe(bec)
 
-# Setup the proposal ID prompt, as well as the autoawait magic
-# Allows for calling `await coro()` directly in the IPython shell
+RE.subscribe(LastDarkFlatUIDTracker(RE.md))
+
+# Setup the proposal ID prompt, and let `await coro()` run in the IPython shell
 ipython = get_ipython()
 if ipython is not None and isinstance(ipython, TerminalInteractiveShell):
     ipython.prompts = ProposalIDPrompt(RE, ipython)
-    ipython.run_line_magic("autoawait", "call_in_bluesky_event_loop")
+    # Run `await coro()` typed in the shell on the RunEngine's event loop.
+    autoawait_in_bluesky_event_loop(ipython)
     # ipython.run_line_magic("matplotlib", "")
     if not XPDTOOLS_RUNNING_IN_CI:
         tiled_reading_client = c = from_uri("https://tiled.nsls2.bnl.gov")["xpdd"][
@@ -217,4 +227,25 @@ with init_devices(mock=XPDTOOLS_RUNNING_IN_CI):
         ADWriterFactory.hdf(path_provider),
     )
 
-    psylo = Psylotech("XF:28ID2-ES{Psylotech:1}", name="psylo")
+    # psylo = Psylotech("XF:28ID2-ES{Psylotech:1}", name="psylo")
+
+    # Xspress3 fluorescence detector (prefix and channels from xpdDacq)
+    xs3 = Xspress3Detector(
+        "XF:28ID2-ES{Xsp:1}:",
+        Xspress3HDFWriterFactory(path_provider),
+        channel_numbers=(1,),
+        mca_roi_numbers=(1,),
+        name="xspress3-1",
+    )
+
+############
+############
+# SHUTTERS #
+############
+############
+with init_devices(mock=XPDTOOLS_RUNNING_IN_CI):
+    # The tomo plans only check that the front-end and photon shutters are open,
+    # and open and close the fast shutter. Pass use_shutter=False to skip them.
+    fe_shutter = Shutter("XF:28ID-PPS{Sh:FE}", name="fe_shutter")
+    photon_shutter = Shutter("XF:28IDA-PPS{PSh}", name="photon_shutter")
+    fast_shutter = FastShutter(name="fast_shutter")
