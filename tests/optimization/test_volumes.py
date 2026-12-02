@@ -108,8 +108,15 @@ def test_loaded_volume_must_fit_the_syringe(fake_pumps: Mapping[str, Any]) -> No
         match=r"dds2_p1: loaded_ml must be > 0 and at most syringe_ml \(50.0\)",
     ):
         _source(fake_pumps["dds2_p1"], loaded_ml=60.0)
-    with pytest.raises(ValueError, match="reserve_ml can't be negative"):
-        _source(fake_pumps["dds2_p1"], reserve_ml=-1.0)
+
+
+@pytest.mark.parametrize("reserve", [-1.0, float("nan"), float("inf"), -float("inf")])
+def test_reserve_must_be_finite_and_non_negative(
+    fake_pumps: Mapping[str, Any], reserve: float
+) -> None:
+    with pytest.raises(ValueError, match="reserve_ml must be a finite non-negative"):
+        _source(fake_pumps["dds2_p1"], reserve_ml=reserve)
+    assert _source(fake_pumps["dds2_p1"], reserve_ml=0.0).reserve_ml == 0.0
 
 
 def test_refill_pumps_ignores_other_errors() -> None:

@@ -105,9 +105,7 @@ class XrayUvvisEvaluation:
         self._r_min = r_min
         self._r_max = r_max
         self._fit_settings = fit_settings
-        # Persistent per-phase "ensemble" scorer state -- separate for raw
-        # vs. fit mode since their score distributions differ. See
-        # scoring._resolve_scorer.
+        # Reuse per-phase ensemble scorers for raw and fit modes.
         self._raw_ensemble_scorers: EnsembleScorers = {}
         self._fit_ensemble_scorers: EnsembleScorers = {}
 

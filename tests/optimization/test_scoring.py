@@ -87,29 +87,32 @@ def test_cross_correlation_penalizes_lag_shift() -> None:
     assert score < 1.0
 
 
-def test_ensemble_first_call_returns_raw_unnormalized_values() -> None:
+def test_ensemble_returns_sign_corrected_raw_values() -> None:
     scorer = EnsembleGoodnessOfFitScorer()
-    total = scorer.score(RADIAL, REFERENCE, RADIAL, REFERENCE)
+    profile = _diverge_beyond(RADIAL, REFERENCE, cutoff=5.0)
+    total = scorer.score(RADIAL, profile, RADIAL, REFERENCE)
 
     expected = (
-        pearson(RADIAL, REFERENCE, RADIAL, REFERENCE)
-        + cross_correlation(RADIAL, REFERENCE, RADIAL, REFERENCE)
-        + weighted_profile_r(RADIAL, REFERENCE, RADIAL, REFERENCE)
-        + nn_matrix(RADIAL, REFERENCE, RADIAL, REFERENCE)
+        pearson(RADIAL, profile, RADIAL, REFERENCE)
+        + cross_correlation(RADIAL, profile, RADIAL, REFERENCE)
+        - weighted_profile_r(RADIAL, profile, RADIAL, REFERENCE)
+        - nn_matrix(RADIAL, profile, RADIAL, REFERENCE)
     )
     assert total == pytest.approx(expected)
 
 
-def test_ensemble_normalizes_and_flips_lower_is_better_metrics_after_history() -> None:
+def test_ensemble_scores_are_independent_of_history() -> None:
     scorer = EnsembleGoodnessOfFitScorer()
     good = _diverge_beyond(RADIAL, REFERENCE, cutoff=100.0)  # never diverges
     bad = _diverge_beyond(RADIAL, REFERENCE, cutoff=5.0)  # diverges early, badly
 
-    scorer.score(RADIAL, good, RADIAL, REFERENCE)
     good_total = scorer.score(RADIAL, good, RADIAL, REFERENCE)
     bad_total = scorer.score(RADIAL, bad, RADIAL, REFERENCE)
+    repeated_good = scorer.score(RADIAL, good, RADIAL, REFERENCE)
+    fresh_bad = EnsembleGoodnessOfFitScorer().score(RADIAL, bad, RADIAL, REFERENCE)
 
-    # A better-matching profile should score higher once normalization kicks in.
+    assert repeated_good == pytest.approx(good_total)
+    assert bad_total == pytest.approx(fresh_bad)
     assert good_total > bad_total
 
 
@@ -124,7 +127,7 @@ def test_ensemble_custom_weights_are_applied() -> None:
         }
     ).score(RADIAL, REFERENCE, RADIAL, REFERENCE)
 
-    # First call is raw (unnormalized), so weighting only pearson isolates its raw value.
+    # Weighting only pearson isolates its raw value.
     assert weighted == pytest.approx(pearson(RADIAL, REFERENCE, RADIAL, REFERENCE))
     assert weighted != pytest.approx(equal)
 
