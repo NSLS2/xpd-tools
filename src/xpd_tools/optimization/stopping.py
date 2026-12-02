@@ -29,6 +29,14 @@ class SuccessCriteria:
     min_plqy: float | None = None
     poll_interval: float = 5.0
 
+    def __post_init__(self) -> None:
+        import math
+
+        if not math.isfinite(self.poll_interval) or self.poll_interval <= 0:
+            raise ValueError(
+                f"poll_interval must be a positive finite number, got {self.poll_interval!r}"
+            )
+
 
 def _correlation_metric_names(build_agent: "BuildAgent") -> tuple[str, ...]:
     """Name of the "wanted" (minimize=False) phase correlation metrics."""

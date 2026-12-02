@@ -13,14 +13,16 @@ from typing import Any, Literal
 
 def _check_volumes(item: Any) -> None:
     """loaded_ml fits the syringe and reserve_ml isn't negative (checked at Load/Apply)."""
+    import math
+
     name = getattr(item.pump, "name", item.pump)
     if item.loaded_ml is not None and not 0 < item.loaded_ml <= item.syringe_ml:
         raise ValueError(
             f"{name}: loaded_ml must be > 0 and at most syringe_ml ({item.syringe_ml}), "
             f"got {item.loaded_ml}"
         )
-    if item.reserve_ml < 0:
-        raise ValueError(f"{name}: reserve_ml can't be negative, got {item.reserve_ml}")
+    if not math.isfinite(item.reserve_ml) or item.reserve_ml < 0:
+        raise ValueError(f"{name}: reserve_ml must be a finite non-negative number, got {item.reserve_ml}")
 
 
 @dataclass(frozen=True, kw_only=True)

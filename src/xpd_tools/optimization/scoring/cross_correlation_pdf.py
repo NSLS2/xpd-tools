@@ -45,20 +45,13 @@ def cross_correlation(
         r_exp, g_exp, r_sim, g_sim, r_min, r_max, scorer="cross_correlation"
     )
 
-    def rescale(g: np.ndarray) -> np.ndarray:
-        floor = g.min()
-        baseline = g[-5:].mean()
-        return (g - floor) / (baseline - floor)
-
-    g1 = rescale(g_slice_exp)
-    g2 = rescale(g_sim_i)
-
-    # Mean-center so the lag-0 term alone reduces to Pearson's r exactly
-    g1 = g1 - g1.mean()
-    g2 = g2 - g2.mean()
+    # Mean-center so the lag-0 term alone reduces to Pearson's r exactly.
+    # No rescaling: the subsequent normalized CCF already eliminates offsets and scale.
+    g1 = g_slice_exp - g_slice_exp.mean()
+    g2 = g_sim_i - g_sim_i.mean()
 
     dr = r_slice_exp[1] - r_slice_exp[0]
-    max_lag = round(lag_halfwidth / dr)
+    max_lag = min(int(lag_halfwidth / dr), len(g1) - 1)
     lags = np.arange(-max_lag, max_lag + 1)
     weights = 1.0 - np.abs(lags) * dr / lag_halfwidth
 
