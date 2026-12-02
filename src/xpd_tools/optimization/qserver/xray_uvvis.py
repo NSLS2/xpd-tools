@@ -962,7 +962,6 @@ def xray_uvvis_acquire(
     @bpp.stage_decorator(stage_devices)
     @bpp.run_decorator(md=_md)
     def acquisition():
-
         # UV-Vis: fluorescence
         yield from _pl_with_quality_gate(qepro, monitor, num_flu, good_target, max_bad)
 

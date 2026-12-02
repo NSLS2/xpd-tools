@@ -19,6 +19,7 @@ from xpd_tools.optimization.helpers.phases import Phase
 from xpd_tools.optimization.helpers.qepro import PlqyReference, SpectraFitSettings
 from xpd_tools.optimization.helpers.run import RunSettings
 from xpd_tools.optimization.plans import DilutionStage, FlowSource, WashCycle
+from xpd_tools.optimization.legacy.devices import sim_value
 
 
 @pytest.fixture
@@ -975,7 +976,7 @@ class TestBuildLocal:
 
         assert any(name == "start" for name, _ in documents)
         assert any(name == "stop" for name, _ in documents)
-        assert pump.status.get() == "Stopped"
+        assert sim_value(pump.status) == "Idle"
 
 
 class TestRunSettings:

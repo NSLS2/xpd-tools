@@ -1,7 +1,7 @@
-"""Real regular-ophyd device classes for the 28-ID-2 C-hutch halide perovskite rig.
+"""Devices for the 28-ID-2 C-hutch halide perovskite rig.
 
-Device subpackage layout:
-  pumps.py   -- SyrngDDS / SyrngDDSAxis (Harvard DDS) and SyrngUltra (Harvard Ultra)
+The syringe pumps are xpd-tools' ophyd-async classes (`xpd_tools.pumps`); the rest
+are still regular-ophyd classes in this subpackage:
   qepro.py   -- QEPro spectrometer
   lights.py  -- LED, UV_shutter, fast shutter (EpicsMotor)
 
@@ -12,23 +12,27 @@ passed directly to `BuildAgent.build_local` or `BuildAgent.register_acquisition_
 
 from __future__ import annotations
 
+from collections.abc import Generator, Iterable
 from typing import Any
 
+from bluesky.run_engine import call_in_bluesky_event_loop
+from ophyd_async.core import Device as AsyncDevice
+from ophyd_async.plan_stubs import ensure_connected
+
 from xpd_tools.optimization.devices.lights import LED, FastShutter, UVShutter
-from xpd_tools.optimization.devices.pumps import SyrngDDS, SyrngDDSAxis, SyrngUltra
 from xpd_tools.optimization.devices.qepro import QEPro
+from xpd_tools.pumps import DDSSyringeController, UltraSyringePump
 
 __all__ = [
     "ConnectionReport",
     "FastShutter",
+    "HalideDevices",
     "LED",
     "QEPro",
-    "SyrngDDS",
-    "SyrngDDSAxis",
-    "SyrngUltra",
     "UVShutter",
     "build_halide_devices",
     "check_halide_connections",
+    "connect_halide_devices",
     "diagnose_connections",
     "print_connection_report",
 ]
@@ -45,7 +49,66 @@ _UV_SHUTTER_PV = "XF:28IDC-ES:1{Light:Abs-Sht:1}Cmd"
 _FAST_SHUTTER_PV = "XF:28IDC-ES:1{Sh2:Exp-Ax:5}Mtr"
 
 
-def build_halide_devices(*, mock: bool = False) -> dict[str, Any]:
+class HalideDevices(dict):
+    """The campaign's devices by role, and whether ophyd-async ones connect in mock.
+
+    ophyd-async devices are built unconnected: they connect in the RunEngine's
+    event loop, which a Queue Server worker only starts after its startup module
+    has run. `connect_halide_devices` connects them from inside a plan.
+    """
+
+    def __init__(self, *args: Any, mock: bool = False, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.mock = mock
+
+
+def _is_async(obj: Any) -> bool:
+    return isinstance(obj, AsyncDevice)
+
+
+def _is_connected(device: AsyncDevice) -> bool:
+    # ophyd-async keeps no public flag. A mock connect is redone on every call
+    # (resetting mock values), so a device connected once is left alone.
+    return device._mock is not None or device._connect_task is not None
+
+
+def connect_halide_devices(
+    devices: Iterable[Any], *, mock: bool = False, timeout: float = 10.0
+) -> Generator:
+    """Connect the ophyd-async devices among `devices` that are not yet connected.
+
+    Parameters
+    ----------
+    devices : iterable
+        Devices of either stack; regular-ophyd ones are skipped.
+    mock : bool, optional
+        Connect in mock mode. Default is False.
+    timeout : float, optional
+        Connection timeout in seconds. Default is 10.
+
+    Yields
+    ------
+    Msg
+        Connection messages, or none when every device is already connected.
+    """
+    pending = [
+        device for device in devices if _is_async(device) and not _is_connected(device)
+    ]
+    if pending:
+        yield from ensure_connected(*pending, mock=mock, timeout=timeout)
+
+
+def _dds_axes(
+    prefix: str, controller_name: str, keys: tuple[str, str], names: tuple[str, str]
+) -> dict[str, Any]:
+    controller = DDSSyringeController(prefix, name=controller_name)
+    axes = (controller.p1, controller.p2)
+    for axis, name in zip(axes, names, strict=True):
+        axis.set_name(name)  # keep the pre-ophyd-async names in run documents
+    return dict(zip(keys, axes, strict=True))
+
+
+def build_halide_devices(*, mock: bool = False) -> HalideDevices:
     """Instantiate every device needed for a halide UV-Vis (or xray-uvvis) campaign.
 
     Returns a dict keyed by the pump-id strings used in experiment config
@@ -64,58 +127,39 @@ def build_halide_devices(*, mock: bool = False) -> dict[str, Any]:
     mock:
         When True return simulated devices (`legacy.devices.build_xpd_objects()`)
         instead of real EPICS-connected ones.  Useful for offline testing.
+
+    The pumps are xpd-tools' ophyd-async classes, built unconnected; the bound
+    acquisition plans connect them (`connect_halide_devices`).
     """
     if mock:
         from xpd_tools.optimization.legacy.devices import build_xpd_objects
 
         return build_xpd_objects()
 
-    dds1 = SyrngDDS(_DDS1_PREFIX, name="DDS1")
-    dds2 = SyrngDDS(_DDS2_PREFIX, name="DDS2")
-    dds3 = SyrngDDS(_DDS3_PREFIX, name="DDS3")
-
-    return {
-        # DDS pump axes  (note: PV strings contain literal braces from IOC naming)
-        "dds1_p1": SyrngDDSAxis(
-            _DDS1_PREFIX + "-Ax:A}",
-            name="DDS1_p1",
-            parent=dds1,
-        ),
-        "dds1_p2": SyrngDDSAxis(
-            _DDS1_PREFIX + "-Ax:B}",
-            name="DDS1_p2",
-            parent=dds1,
-        ),
-        "dds2_p1": SyrngDDSAxis(
-            _DDS2_PREFIX + "-Ax:A}",
-            name="DDS2_p1",
-            parent=dds2,
-        ),
-        "dds2_p2": SyrngDDSAxis(
-            _DDS2_PREFIX + "-Ax:B}",
-            name="DDS2_p2",
-            parent=dds2,
-        ),
-        "dds3_p1": SyrngDDSAxis(
-            _DDS3_PREFIX + "-Ax:A}",
-            name="DDS3_p1",
-            parent=dds3,
-        ),
-        "dds3_p2": SyrngDDSAxis(
-            _DDS3_PREFIX + "-Ax:B}",
-            name="DDS3_p2",
-            parent=dds3,
-        ),
-        # Ultra pump axes
-        "ultra1": SyrngUltra(_ULTRA1_PREFIX, name="Pump_Ultra1"),
-        "ultra2": SyrngUltra(_ULTRA2_PREFIX, name="Pump_Ultra2"),
-        # Spectrometer
-        "qepro": QEPro(_QEPRO_PREFIX, name="QEPro"),
-        # Lights and shutters
-        "led": LED(_LED_PV, name="LED_M365LP1"),
-        "uv_shutter": UVShutter(_UV_SHUTTER_PV, name="UV_shutter"),
-        "fast_shutter": FastShutter(_FAST_SHUTTER_PV, name="shctl1"),
-    }
+    return HalideDevices(
+        {
+            # DDS pump axes (PV strings contain literal braces from IOC naming)
+            **_dds_axes(
+                _DDS1_PREFIX, "DDS1", ("dds1_p1", "dds1_p2"), ("DDS1_p1", "DDS1_p2")
+            ),
+            **_dds_axes(
+                _DDS2_PREFIX, "DDS2", ("dds2_p1", "dds2_p2"), ("DDS2_p1", "DDS2_p2")
+            ),
+            **_dds_axes(
+                _DDS3_PREFIX, "DDS3", ("dds3_p1", "dds3_p2"), ("DDS3_p1", "DDS3_p2")
+            ),
+            # Ultra pumps
+            "ultra1": UltraSyringePump(_ULTRA1_PREFIX, name="Pump_Ultra1"),
+            "ultra2": UltraSyringePump(_ULTRA2_PREFIX, name="Pump_Ultra2"),
+            # Spectrometer
+            "qepro": QEPro(_QEPRO_PREFIX, name="QEPro"),
+            # Lights and shutters
+            "led": LED(_LED_PV, name="LED_M365LP1"),
+            "uv_shutter": UVShutter(_UV_SHUTTER_PV, name="UV_shutter"),
+            "fast_shutter": FastShutter(_FAST_SHUTTER_PV, name="shctl1"),
+        },
+        mock=False,
+    )
 
 
 class ConnectionReport:
@@ -214,8 +258,25 @@ _PUMP_LIVENESS_SIGNAL = "status"
 _NO_LIVENESS_SIGNAL_KEYS = {"led", "uv_shutter", "fast_shutter"}
 
 
+def _value(signal: Any) -> Any:
+    """Read *signal*'s value from either device stack."""
+    if _is_async(signal):
+        return call_in_bluesky_event_loop(signal.get_value())
+    return signal.get()
+
+
 def _epics_sevr(signal: Any) -> int | None:
     """Return the EPICS alarm severity integer for *signal*, or None if unavailable."""
+    if _is_async(signal):
+        # ophyd-async readings carry alarm_severity, with INVALID reported as -1
+        try:
+            reading = call_in_bluesky_event_loop(signal.read())
+            severity = next(iter(reading.values())).get("alarm_severity")
+        except Exception:
+            return None
+        if severity is None:
+            return None
+        return 3 if severity < 0 else int(severity)
     sev_attr = getattr(signal, "alarm_severity", None)
     if sev_attr is None:
         return None
@@ -233,6 +294,8 @@ def _epics_sevr(signal: Any) -> int | None:
 
 def _epics_stat(signal: Any) -> int | None:
     """Return the EPICS alarm status integer for *signal*, or None if unavailable."""
+    if _is_async(signal):
+        return None  # ophyd-async readings carry severity only
     stat_attr = getattr(signal, "alarm_status", None)
     if stat_attr is None:
         return None
@@ -307,7 +370,7 @@ def _check_liveness(key: str, device: Any, report: ConnectionReport) -> None:
                         _EPICS_STAT.get(stat, str(stat)) if stat is not None else "?"
                     )
                     try:
-                        val = sig.get()
+                        val = _value(sig)
                     except Exception:
                         val = "?"
                     if sevr == 3:  # INVALID
@@ -417,7 +480,15 @@ def check_halide_connections(
 
         # ── Tier 1: CA connect ───────────────────────────────────────────────
         try:
-            device.wait_for_connection(timeout=timeout)
+            if _is_async(device):
+                if not _is_connected(device):
+                    call_in_bluesky_event_loop(
+                        device.connect(
+                            mock=getattr(devices, "mock", False), timeout=timeout
+                        )
+                    )
+            else:
+                device.wait_for_connection(timeout=timeout)
             report.connected = True
         except Exception as exc:
             report.connected = False
@@ -429,7 +500,7 @@ def check_halide_connections(
         required = _required_signals.get(key, [])
         for sig_name in required:
             try:
-                getattr(device, sig_name).get()
+                _value(getattr(device, sig_name))
                 report.readable_signals.append(sig_name)
             except Exception as exc:
                 report.failed_signals.append(sig_name)
@@ -577,7 +648,7 @@ def _diag_one_signal(name: str, sig: Any) -> None:
     import time as _time
 
     try:
-        val = sig.get()
+        val = _value(sig)
     except Exception as exc:
         print(f"      {name:<28}  ERROR: {exc}")
         return

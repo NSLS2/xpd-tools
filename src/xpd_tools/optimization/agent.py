@@ -1,5 +1,6 @@
 """Bluesky-adaptive optimizer and Queue Server integration."""
 
+import functools
 import json
 import logging
 import re
@@ -21,6 +22,7 @@ from bluesky_queueserver_api.http import REManagerAPI
 from tiled.client import from_profile, from_uri
 
 from xpd_tools.optimization import plugins
+from xpd_tools.optimization.devices import connect_halide_devices
 from xpd_tools.optimization.cli import (
     DEFAULT_SANDBOX_URI,
     DEFAULT_TILED_PROFILE,
@@ -277,6 +279,31 @@ _INFEASIBILITY_SIGNATURES = (
 )
 
 
+def _connecting(plan: Callable, devices: Mapping[str, Any], context: Any) -> Callable:
+    """Wrap `plan` to connect the campaign's ophyd-async devices before it runs.
+
+    The wrapper keeps `plan`'s signature, so the Queue Server sees the same
+    parameters. Devices already connected are left alone. With simulated
+    devices, each DDS pump's panel then shows the syringe the campaign configured.
+    """
+    unique = list({id(device): device for device in devices.values()}.values())
+    mock = getattr(devices, "mock", False)
+    items = (*context.sources, *context.dilutions, *context.wash_cycles)
+
+    @functools.wraps(plan)
+    def connected_plan(*args: Any, **kwargs: Any):
+        yield from connect_halide_devices(unique, mock=mock)
+        if mock:
+            from xpd_tools.optimization.legacy.devices import (
+                select_simulated_syringes,
+            )
+
+            select_simulated_syringes(items)
+        return (yield from plan(*args, **kwargs))
+
+    return connected_plan
+
+
 class BuildAgent:
     """Agent to screen and build the run agent."""
 
@@ -507,7 +534,6 @@ class BuildAgent:
         # set one); False optimizes each raw fraction (none may set one).
         fraction_mode: bool = False,
     ) -> None:
-
         self.xray_max_retries = max_retries
         self.xray_retry_delay = retry_delay
         self.min_radius = min_radius
@@ -612,7 +638,6 @@ class BuildAgent:
         min_plqy: float | None = None,
         max_peak_distance_nm: float | None = None,
     ) -> None:
-
         # Setting Objective Targets
         self.peak_target = peak_target
         self.peak_tolerance = peak_tolerance
@@ -1391,7 +1416,11 @@ class BuildAgent:
         context = self._build_plan_context(
             devices, wrap_xray_run, mixer_lengths_cm, residence_time_ratio
         )
-        acquisition_plan = _LOCAL_PLAN_FACTORIES[self._acquisition_plan_name()](context)
+        acquisition_plan = _connecting(
+            _LOCAL_PLAN_FACTORIES[self._acquisition_plan_name()](context),
+            devices,
+            context,
+        )
 
         constraints = self._outcome_constraints(needs_plqy)
         agent = Agent(
@@ -1496,7 +1525,9 @@ class BuildAgent:
             _mixer_lengths_cm,
             _residence_time_ratio,
         )
-        bound_plan = _LOCAL_PLAN_FACTORIES[plan_name](context)
+        bound_plan = _connecting(
+            _LOCAL_PLAN_FACTORIES[plan_name](context), devices, context
+        )
         plans = {plan_name: bound_plan}
 
         if namespace is not None:

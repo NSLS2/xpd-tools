@@ -167,9 +167,9 @@ class TestBuildHalideDevicesMock:
     def test_pumps_have_required_attributes(self, mock_devices):
         for key in ("dds2_p1", "dds2_p2", "dds3_p1", "dds3_p2", "ultra1", "ultra2"):
             pump = mock_devices[key]
-            assert hasattr(pump, "set_infuse2"), f"{key} missing set_infuse2"
-            assert hasattr(pump, "infuse_pump2"), f"{key} missing infuse_pump2"
-            assert hasattr(pump, "stop_pump2"), f"{key} missing stop_pump2"
+            # What runtime.py's pump plans (xpd_tools.plans.pump_plans) drive
+            for attribute in ("pump_infuse", "pump_stop", "infuse_rate", "status"):
+                assert hasattr(pump, attribute), f"{key} missing {attribute}"
 
     def test_qepro_has_required_attributes(self, mock_devices):
         qepro = mock_devices["qepro"]

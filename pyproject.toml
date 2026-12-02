@@ -166,6 +166,9 @@ filterwarnings = [
   "ignore::pydantic.warnings.PydanticDeprecatedSince20:mp_api",
   # ax 1.3 still passes inplace=True to DataFrame methods, deprecated in pandas 3.1
   "ignore:The inplace keyword in DataFrame.* is deprecated:pandas.errors.Pandas4Warning",
+  # Each Ultra configure asks the operator to confirm the syringe (no panel readback);
+  # tests/test_pump_plans.py asserts the warning itself.
+  "ignore:.*confirm .* syringe on Ultra panel:UserWarning",
 ]
 # Doctest python code in docs, python code in src docstrings, test functions in tests
 testpaths = "docs src tests"
