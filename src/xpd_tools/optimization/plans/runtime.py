@@ -18,7 +18,6 @@ from ophyd import Signal
 from xpd_tools.optimization.analysis import classify_pl
 from xpd_tools.optimization.helpers.beamline import XrayUvvisPlanContext
 from xpd_tools.optimization.helpers.sources import DilutionStage, FlowSource, WashCycle
-from xpd_tools.optimization.plans.metadata import _device_name
 from xpd_tools.optimization.plans.volumes import VolumeTracker
 
 logger = logging.getLogger(__name__)
@@ -73,10 +72,23 @@ def _configure_and_start(
         started.append(config.pump)
 
 
+def _batch_stop_pumps(pumps: Sequence[Any]):
+    """Send STOP to all pumps concurrently, then wait for all confirmations."""
+    unique = _unique_devices(pumps)
+    if not unique:
+        return
+    group = f"stop_{uuid4().hex}"
+    for pump in unique:
+        yield from bps.abs_set(pump.pump_stop, 1, group=group)
+    yield from bps.wait(group)
+    yield from bps.sleep(1)
+
+
 def _stop_running(pumps: Sequence[Any], started: list[Any]):
-    for pump in _unique_devices(pumps):
-        yield from pump.stop_pump2()
-        started[:] = [running for running in started if running is not pump]
+    unique = _unique_devices(pumps)
+    yield from _batch_stop_pumps(unique)
+    stopped = set(map(id, unique))
+    started[:] = [p for p in started if id(p) not in stopped]
 
 
 def _wait_for_equilibrium(
@@ -145,8 +157,7 @@ def _run_pump_sequence_and_measure(
         ]
     )
     yield from volumes.check(rates)  # RefillRequired before any pump moves
-    for pump in all_pumps:
-        yield from pump.stop_pump2()
+    yield from _batch_stop_pumps(all_pumps)
 
     yield from _configure_and_start(
         tuple(zip(context.sources, rates, strict=True)),
@@ -379,14 +390,15 @@ def _measure_scattering(context: XrayUvvisPlanContext):
 def _cleanup_devices(context: XrayUvvisPlanContext, started: Sequence[Any]):
     """Attempt every pump and optical safe-state action before raising failures."""
     errors: list[Exception] = []
-    for pump in reversed(_unique_devices(started)):
-        try:
-            yield from pump.stop_pump2()
-        except RunEngineControlException as exc:  # stop/abort: keep cleaning up
-            errors.append(exc)
-        except Exception as exc:
-            logger.exception("Failed to stop pump %s", _device_name(pump))
-            errors.append(exc)
+    # Send all STOP commands before waiting on any, so no pump keeps running while
+    # another's confirmation is awaited.
+    try:
+        yield from _batch_stop_pumps(list(reversed(_unique_devices(started))))
+    except RunEngineControlException as exc:  # stop/abort: keep cleaning up
+        errors.append(exc)
+    except Exception as exc:
+        logger.exception("Failed to stop one or more pumps during cleanup")
+        errors.append(exc)
     for signal, value, label in (
         (getattr(context, "led", None), "Low", "LED"),
         (getattr(context, "uv_shutter", None), "Low", "UV shutter"),
