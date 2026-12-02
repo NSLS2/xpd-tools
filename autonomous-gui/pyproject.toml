@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "xpd-autonomous-gui"
 version = "0.1.0"
 description = "Browser GUI for running xpd-tools autonomous campaigns from a BuildAgent config JSON"
-requires-python = ">=3.11,<3.15"
+requires-python = ">=3.11,<3.14"
 dependencies = [
     "xpd-tools[optimization]",
     "fastapi",
@@ -19,3 +19,8 @@ xpd-autonomous-server = "xpd_autonomous_gui.server:main"
 
 [tool.setuptools.packages.find]
 include = ["xpd_autonomous_gui*"]
+
+# NOTE: the browser UI (web/dist/) is not packaged in the wheel.
+# Install in editable mode (`pip install -e .`) from a checkout that already has
+# `autonomous-gui/web/dist/` built (`npm run build` in autonomous-gui/web/).
+# Without the built frontend the server starts but the browser UI returns 404.

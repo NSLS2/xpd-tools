@@ -135,7 +135,7 @@ def plot_bandgap_wavelength(
             ind / ind_max,
             bandgap_ev(peak),
             color=wavelength_color(peak),
-            alpha=ind / ind_max,
+            alpha=max(ind / ind_max, 1 / ind_max),
             linewidth=2,
         )
 

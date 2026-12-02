@@ -129,7 +129,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.output:
             with Path(args.output).open("w", newline="") as stream:
                 if outcomes:
-                    writer = csv.DictWriter(stream, fieldnames=outcomes[0])
+                    fieldnames = list(dict.fromkeys(k for row in outcomes for k in row))
+                    writer = csv.DictWriter(
+                        stream, fieldnames=fieldnames, extrasaction="ignore"
+                    )
                     writer.writeheader()
                     writer.writerows(outcomes)
             logger.info("Wrote evaluation outcomes to %s", args.output)

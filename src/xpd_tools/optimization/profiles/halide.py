@@ -96,6 +96,15 @@ devices = build_halide_devices(mock=_mock)
 # 4. Register acquisition plan(s) into this module's globals
 # ---------------------------------------------------------------------------
 
+_xray_modes = {"xray", "xray-uvvis"}
+if build_agent.evaluation_method in _xray_modes:
+    raise RuntimeError(
+        f"halide startup profile does not support evaluation_method="
+        f"{build_agent.evaluation_method!r}: build_halide_devices() does not "
+        f"provide an xray_detector or wrap_xray_run wrapper.  Use a startup "
+        f"profile that wires up X-ray hardware, or change evaluation_method to 'uvvis'."
+    )
+
 _registered = build_agent.register_acquisition_plans(devices, namespace=globals())
 
 logger.info(

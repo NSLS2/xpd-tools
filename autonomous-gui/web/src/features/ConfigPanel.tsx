@@ -102,7 +102,7 @@ export default function ConfigPanel() {
                                 name={key}
                                 value={value}
                                 path={[key]}
-                                disabled={!editable(key)}
+                                disabled={!editable(key) || action.isPending}
                                 depth={1}
                                 parentDisabled={generalLocked}
                                 choices={choices}
@@ -119,7 +119,7 @@ export default function ConfigPanel() {
                         name={key}
                         value={value}
                         path={[key]}
-                        disabled={!editable(key)}
+                        disabled={!editable(key) || action.isPending}
                         choices={choices}
                         presets={data.presets}
                         hide={hide}

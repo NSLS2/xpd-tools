@@ -803,10 +803,20 @@ def create_app(session: Session) -> FastAPI:
         session.clear()
         return session.state()
 
-    # autonomous-gui/web/dist, next to this package (editable install / checkout)
+    # autonomous-gui/web/dist, next to this package (editable install / checkout).
+    # A regular wheel install does not include web/dist; run `pip install -e .` or
+    # build the frontend first (`npm run build` in autonomous-gui/web/) and reinstall.
     dist = Path(__file__).parent.parent / "web" / "dist"
     if dist.is_dir():
         app.mount("/", SinglePageApp(directory=dist, html=True), name="web")
+    else:
+        import logging as _logging
+
+        _logging.getLogger(__name__).warning(
+            "Browser UI not available: %s does not exist.  "
+            "Run `npm run build` in autonomous-gui/web/ and reinstall with `pip install -e .`.",
+            dist,
+        )
     return app
 
 
