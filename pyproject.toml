@@ -79,6 +79,7 @@ docs = [
 
 [project.scripts]
 xpd-profile = "xpd_tools:start_profile"
+xpd-evaluate-xray-uvvis = "xpd_tools.optimization.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/NSLS2/xpd-tools"
@@ -88,6 +89,27 @@ Changelog = "https://github.com/NSLS2/xpd-tools/releases"
 
 [project.optional-dependencies]
 profiles = ["pyside6>=6.9,<6.13", "qtpy>=2.4.3"]
+
+optimization = [
+  "ax-platform>=1.3,<1.4",
+  "bluesky-adaptive[ax,queueserver]>=1.0",
+  "bluesky-queueserver-api",
+  "diffpy.pdffit2==1.5.1",
+  "diffpy.structure==3.3.1",
+  "matplotlib",
+  "mp-api",
+  "numpy>=2",
+  "ophyd>=1.11,<2",
+  "pandas",
+  "pymatgen>=2025.6",
+  "scikit-learn",
+  "scipy>=1.14",
+  "torch",
+]
+cnn = [
+  # Not on PyPI yet; install autoencoder-pdf by hand for the CNN scorer.
+  "autoencoder-pdf",
+]
 
 [tool.hatch.version]
 source = "vcs"
@@ -111,6 +133,9 @@ packages = ["src/xpd_tools"]
 [tool.pyright]
 typeCheckingMode = "standard"
 reportMissingImports = false  # Ignore missing stubs in imported modules
+# The autonomous (optimization) code came in as is with existing type errors;
+# follow-up PRs fix them and remove this.
+ignore = ["src/xpd_tools/optimization", "tests/optimization"]
 
 
 [tool.pytest.ini_options]
@@ -118,13 +143,29 @@ reportMissingImports = false  # Ignore missing stubs in imported modules
 addopts = """
     --tb=native -vv --strict-markers --doctest-modules
     --doctest-glob="*.rst" --doctest-glob="*.md"
-    --ignore=docs/examples --ignore=src/xpd_tools/profiles
+    --ignore=docs/examples --ignore=src/xpd_tools/profiles --ignore=src/xpd_tools/optimization/profiles
     """
 # https://iscinumpy.gitlab.io/post/bound-version-constraints/#watch-for-warnings
 filterwarnings = [
   "error",
   "ignore:tagMap is deprecated:DeprecationWarning:ldap3",
   "ignore:typeMap is deprecated:DeprecationWarning:ldap3",
+  "ignore:`torch\\.jit\\.script`.*:FutureWarning",
+  "ignore:ax\\.service\\..* has been moved.*:DeprecationWarning",
+  "ignore:add_tracking_metric is deprecated.*:DeprecationWarning",
+  # caproto uses ctypes._pack_ without _layout_, deprecated in Python 3.14
+  "ignore:Due to '_pack_'.*:DeprecationWarning:caproto",
+  # ax/BoTorch uses asyncio.iscoroutinefunction, deprecated in Python 3.14
+  "ignore:'asyncio\\.iscoroutinefunction' is deprecated.*:DeprecationWarning",
+  # ophyd background CA thread exceptions during offline tests (no IOC available)
+  "ignore::pytest.PytestUnhandledThreadExceptionWarning",
+  # pytest-timeout registers 'timeout' only when installed; suppress the config
+  # warning when running in environments that don't have it.
+  "ignore:Unknown config option.*timeout:pytest.PytestConfigWarning",
+  # mp-api's settings still use pydantic's class-based config
+  "ignore::pydantic.warnings.PydanticDeprecatedSince20:mp_api",
+  # ax 1.3 still passes inplace=True to DataFrame methods, deprecated in pandas 3.1
+  "ignore:The inplace keyword in DataFrame.* is deprecated:pandas.errors.Pandas4Warning",
 ]
 # Doctest python code in docs, python code in src docstrings, test functions in tests
 testpaths = "docs src tests"
@@ -183,6 +224,14 @@ known-first-party = ["xpd_tools"]
 # Profiles import unused names and use `from xpd_tools.plans import *` so that
 # the plans are available at the IPython prompt
 "src/xpd_tools/profiles/**" = ["F401", "F403"]
+# The autonomous (optimization) code came in from the autonomous branch as is, before it
+# met main's lint. These are its existing findings; follow-up PRs remove them.
+# The two qserver files are verbatim ports from xpd-profile-collection and stay exempt.
+"src/xpd_tools/optimization/qserver/xray_uvvis.py" = ["ALL"]
+"src/xpd_tools/optimization/qserver/acquire_variants.py" = ["ALL"]
+"src/xpd_tools/optimization/**" = ["D", "E501", "I001", "SLF001", "UP037", "UP035", "N818"]
+"autonomous-gui/**" = ["S101", "D", "E501", "PLC2701", "B905", "I001", "C420", "SLF001"]
+"tests/optimization/**" = ["SLF001", "S101", "D", "PLC2701", "E501", "I001", "F401", "F821", "UP037", "F841", "N806"]
 
 [tool.ruff.lint.flake8-import-conventions.extend-aliases]
 # We often shorten "Annotated" to "A" for brevity
