@@ -109,5 +109,6 @@ class QEPro(Device):
             # COLLECT:RBV goes 1 → 0 when acquisition completes
             return int(old_value) == 1 and int(value) == 0
 
-        self.acquire.set(1)
-        return SubscriptionStatus(self.acquire._readback, acquisition_done)
+        status = SubscriptionStatus(self.acquire, acquisition_done, run=False)
+        self.acquire.put(1)
+        return status
