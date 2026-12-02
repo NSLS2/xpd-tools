@@ -22,7 +22,9 @@ def _check_volumes(item: Any) -> None:
             f"got {item.loaded_ml}"
         )
     if not math.isfinite(item.reserve_ml) or item.reserve_ml < 0:
-        raise ValueError(f"{name}: reserve_ml must be a finite non-negative number, got {item.reserve_ml}")
+        raise ValueError(
+            f"{name}: reserve_ml must be a finite non-negative number, got {item.reserve_ml}"
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
