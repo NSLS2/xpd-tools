@@ -29,6 +29,8 @@ from xpd_tools.optimization.plans import (
 )
 from xpd_tools.optimization.plans import runtime
 from xpd_tools.optimization.plans.runtime import _cleanup_devices, _with_safe_cleanup
+from ophyd_async.core import set_mock_value
+
 from xpd_tools.optimization.legacy.devices import sim_value
 
 
@@ -707,3 +709,19 @@ def test_real_acquisition_error_still_reports_the_cleanup_failure() -> None:
     _, outcome = _drive(_with_safe_cleanup(acquisition(), failing_cleanup))
     assert isinstance(outcome, ExceptionGroup)
     assert isinstance(outcome.__cause__, ValueError)
+
+
+def test_disabled_ultra_is_enabled_before_a_trial(
+    RE: RunEngine,
+    fake_pumps: Mapping[str, Any],
+    plan_context_factory: Any,
+) -> None:
+    """As the old Ultra set_infuse2 did: a disabled Ultra cannot report Infusing."""
+    ultra = fake_pumps["ultra1"]
+    set_mock_value(ultra.communication, "Disabled")
+    context = plan_context_factory(sources=(_source("CsPb", ultra),))
+
+    RE(create_xray_uvvis_plan(context)([{"infusion_rate_CsPb": 10}], []))
+
+    assert sim_value(ultra.communication) == "Enabled"
+    assert sim_value(ultra.update_pump) == "1 second"

@@ -20,7 +20,13 @@ from xpd_tools.optimization.helpers.beamline import XrayUvvisPlanContext
 from xpd_tools.optimization.helpers.sources import DilutionStage, FlowSource, WashCycle
 from xpd_tools.optimization.plans.metadata import _device_name
 from xpd_tools.optimization.plans.volumes import VolumeTracker
-from xpd_tools.plans.pump_plans import configure_infusion, start_infusion, stop_pumps
+from xpd_tools.plans.pump_plans import (
+    configure_infusion,
+    enable_pumps,
+    start_infusion,
+    stop_pumps,
+)
+from xpd_tools.pumps import UltraSyringePump
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +87,17 @@ def _stop_pump(pump: Any):
         if len(group.exceptions) == 1:
             raise group.exceptions[0] from None
         raise
+
+
+def _enable_disabled_ultras(pumps: Sequence[Any]):
+    """Re-enable an Ultra pump whose communication is disabled, as its old
+    set_infuse2 did: a disabled Ultra never reports Infusing. DDS pumps are left
+    as they are (their controller is shared by two axes)."""
+    for pump in pumps:
+        if not isinstance(pump, UltraSyringePump):
+            continue
+        if (yield from bps.rd(pump.communication)) == "Disabled":
+            yield from enable_pumps([pump], update="1 second")
 
 
 def _stop_running(pumps: Sequence[Any], started: list[Any]):
@@ -154,6 +171,7 @@ def _run_pump_sequence_and_measure(
             *(cycle.pump for cycle in context.wash_cycles),
         ]
     )
+    yield from _enable_disabled_ultras(all_pumps)
     yield from volumes.check(rates)  # RefillRequired before any pump moves
     for pump in all_pumps:
         yield from _stop_pump(pump)

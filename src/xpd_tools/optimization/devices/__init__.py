@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Generator, Iterable
 from typing import Any
 
-from bluesky.run_engine import call_in_bluesky_event_loop
+from bluesky.run_engine import call_in_bluesky_event_loop, get_bluesky_event_loop
 from ophyd_async.core import Device as AsyncDevice
 from ophyd_async.plan_stubs import ensure_connected
 
@@ -68,8 +68,29 @@ def _is_async(obj: Any) -> bool:
 
 def _is_connected(device: AsyncDevice) -> bool:
     # ophyd-async keeps no public flag. A mock connect is redone on every call
-    # (resetting mock values), so a device connected once is left alone.
-    return device._mock is not None or device._connect_task is not None
+    # (resetting mock values), so a mock-connected device is left alone; a real
+    # one counts only once its connect finished without error.
+    if device._mock is not None:
+        return True
+    task = device._connect_task
+    return (
+        task is not None
+        and task.done()
+        and not task.cancelled()
+        and task.exception() is None
+    )
+
+
+def _require_bluesky_loop(devices: Iterable[Any]) -> None:
+    """Raise unless a RunEngine's event loop is running, if any device needs one."""
+    if not any(_is_async(device) for device in devices):
+        return
+    loop = get_bluesky_event_loop()
+    if loop is None or not loop.is_running():
+        raise RuntimeError(
+            "ophyd-async devices connect in the RunEngine's event loop: create a "
+            "RunEngine first (RE = RunEngine()), then check the devices."
+        )
 
 
 def connect_halide_devices(
@@ -451,7 +472,14 @@ def check_halide_connections(
     Returns
     -------
     dict mapping device key → ``ConnectionReport``.
+
+    Raises
+    ------
+    RuntimeError
+        If *devices* include ophyd-async devices and no RunEngine exists yet:
+        they connect in its event loop.
     """
+    _require_bluesky_loop(devices.values())
     import logging
 
     logger = logging.getLogger(__name__)
@@ -720,11 +748,13 @@ def diagnose_connections(
     -------
     ::
 
+        from bluesky import RunEngine
         from xpd_tools.optimization.devices import (
             build_halide_devices, check_halide_connections,
             print_connection_report, diagnose_connections,
         )
 
+        RE = RunEngine()  # the pumps connect in its event loop
         devices = build_halide_devices()
         reports = check_halide_connections(devices, timeout=10.0)
         print_connection_report(reports)

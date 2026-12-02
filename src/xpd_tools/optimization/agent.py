@@ -283,12 +283,19 @@ def _connecting(plan: Callable, devices: Mapping[str, Any], context: Any) -> Cal
     """Wrap `plan` to connect the campaign's ophyd-async devices before it runs.
 
     The wrapper keeps `plan`'s signature, so the Queue Server sees the same
-    parameters. Devices already connected are left alone. With simulated
-    devices, each DDS pump's panel then shows the syringe the campaign configured.
+    parameters. Only the devices the bound context uses are connected, so an
+    unused pump's IOC is not a prerequisite; devices already connected are left
+    alone. With simulated devices, each DDS pump's panel then shows the syringe
+    the campaign configured.
     """
-    unique = list({id(device): device for device in devices.values()}.values())
     mock = getattr(devices, "mock", False)
     items = (*context.sources, *context.dilutions, *context.wash_cycles)
+    used = [item.pump for item in items] + [
+        getattr(context, role)
+        for role in ("qepro", "led", "uv_shutter", "fast_shutter", "xray_detector")
+        if getattr(context, role, None) is not None
+    ]
+    unique = list({id(device): device for device in used}.values())
 
     @functools.wraps(plan)
     def connected_plan(*args: Any, **kwargs: Any):
