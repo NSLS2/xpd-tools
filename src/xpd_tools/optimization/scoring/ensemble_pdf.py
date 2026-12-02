@@ -1,6 +1,5 @@
 """Ensemble PDF goodness-of-fit scorer."""
 
-import numpy as np
 from numpy.typing import ArrayLike
 
 from xpd_tools.optimization.scoring.cross_correlation_pdf import cross_correlation
@@ -14,6 +13,10 @@ class EnsembleGoodnessOfFitScorer:
 
     Composite of pearson_pdf, nn_matrix_pdf, weighted_profile_r_pdf, and
     cross_correlation_similarity_pdf.
+
+    Returns a fixed weighted sum of sign-corrected raw metrics so that every
+    evaluation is on the same scale and historical scores remain comparable
+    across the entire optimization campaign.
     """
 
     _LOWER_IS_BETTER = frozenset({"weighted_profile_r", "nn_matrix"})
@@ -35,22 +38,6 @@ class EnsembleGoodnessOfFitScorer:
         # empty dict must mean "no overrides" (all-1.0), and a partial
         # dict must override only the named metrics, not drop the rest.
         self.weights = {**dict.fromkeys(metric_names, 1.0), **(weights or {})}
-        self._n = dict.fromkeys(metric_names, 0)
-        self._mean = dict.fromkeys(metric_names, 0.0)
-        # Welford's running sum-of-squared-deviations
-        self._m2 = dict.fromkeys(metric_names, 0.0)
-
-    def _update_and_normalize(self, name: str, value: float) -> float:
-        n = self._n[name] + 1
-        delta = value - self._mean[name]
-        mean = self._mean[name] + delta / n
-        m2 = self._m2[name] + delta * (value - mean)
-        self._n[name], self._mean[name], self._m2[name] = n, mean, m2
-
-        if n < 2:
-            return value  # not enough history yet to normalize against
-        std = np.sqrt(m2 / (n - 1))
-        return (value - mean) / std if std > 0 else 0.0
 
     def score(
         self,
@@ -75,7 +62,6 @@ class EnsembleGoodnessOfFitScorer:
         }
         total = 0.0
         for name, value in raw.items():
-            z = self._update_and_normalize(name, value)
             sign = -1.0 if name in self._LOWER_IS_BETTER else 1.0
-            total += self.weights[name] * sign * z
+            total += self.weights[name] * sign * value
         return float(total)
