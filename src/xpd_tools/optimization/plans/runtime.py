@@ -20,6 +20,13 @@ from xpd_tools.optimization.helpers.beamline import XrayUvvisPlanContext
 from xpd_tools.optimization.helpers.sources import DilutionStage, FlowSource, WashCycle
 from xpd_tools.optimization.plans.metadata import _device_name
 from xpd_tools.optimization.plans.volumes import VolumeTracker
+from xpd_tools.plans.pump_plans import (
+    configure_infusion,
+    enable_pumps,
+    start_infusion,
+    stop_pumps,
+)
+from xpd_tools.pumps import UltraSyringePump
 
 logger = logging.getLogger(__name__)
 
@@ -54,28 +61,48 @@ def _configure_and_start(
     started: list[Any],
 ):
     """Configure every nonzero pump before starting each one in order."""
-    for config, rate in settings:
-        if rate == 0:
-            continue
-        yield from config.pump.set_infuse2(
-            config.syringe_ml,
-            syringe_material=config.material,
-            set_target=config.set_target,
-            target_vol=config.target_ml,
-            target_unit="ml",
-            infuse_rate=rate,
-            infuse_unit="ul/min",
+    active = [(config, rate) for config, rate in settings if rate != 0]
+    for config, rate in active:
+        yield from configure_infusion(
+            [config.pump],
+            [config.syringe_ml],
+            [config.target_ml],
+            [rate],
+            [config.material],
+            [config.set_target],
+            rate_unit="ul/min",
         )
-    for config, rate in settings:
-        if rate == 0:
-            continue
-        yield from config.pump.infuse_pump2()
+    for config, rate in active:
+        # Listed before the start command, so cleanup stops it even if the start
+        # is not confirmed.
         started.append(config.pump)
+        yield from start_infusion([config.pump], [rate], rate_unit="ul/min")
+
+
+def _stop_pump(pump: Any):
+    """Stop one pump, raising its own error rather than a one-member group."""
+    try:
+        yield from stop_pumps([pump])
+    except ExceptionGroup as group:
+        if len(group.exceptions) == 1:
+            raise group.exceptions[0] from None
+        raise
+
+
+def _enable_disabled_ultras(pumps: Sequence[Any]):
+    """Re-enable an Ultra pump whose communication is disabled, as its old
+    set_infuse2 did: a disabled Ultra never reports Infusing. DDS pumps are left
+    as they are (their controller is shared by two axes)."""
+    for pump in pumps:
+        if not isinstance(pump, UltraSyringePump):
+            continue
+        if (yield from bps.rd(pump.communication)) == "Disabled":
+            yield from enable_pumps([pump], update="1 second")
 
 
 def _stop_running(pumps: Sequence[Any], started: list[Any]):
     for pump in _unique_devices(pumps):
-        yield from pump.stop_pump2()
+        yield from _stop_pump(pump)
         started[:] = [running for running in started if running is not pump]
 
 
@@ -144,9 +171,10 @@ def _run_pump_sequence_and_measure(
             *(cycle.pump for cycle in context.wash_cycles),
         ]
     )
+    yield from _enable_disabled_ultras(all_pumps)
     yield from volumes.check(rates)  # RefillRequired before any pump moves
     for pump in all_pumps:
-        yield from pump.stop_pump2()
+        yield from _stop_pump(pump)
 
     yield from _configure_and_start(
         tuple(zip(context.sources, rates, strict=True)),
@@ -381,7 +409,7 @@ def _cleanup_devices(context: XrayUvvisPlanContext, started: Sequence[Any]):
     errors: list[Exception] = []
     for pump in reversed(_unique_devices(started)):
         try:
-            yield from pump.stop_pump2()
+            yield from _stop_pump(pump)
         except RunEngineControlException as exc:  # stop/abort: keep cleaning up
             errors.append(exc)
         except Exception as exc:

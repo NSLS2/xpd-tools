@@ -13,7 +13,15 @@ from ophyd import Signal
 from ophyd_async.core import init_devices
 
 from xpd_tools.detectors import QEPro
-from xpd_tools.optimization.legacy.devices import FakeAreaDetector, FakePump, FakeQEPro
+from xpd_tools.optimization.devices import connect_halide_devices
+from xpd_tools.optimization.legacy.devices import (
+    FakeAreaDetector,
+    FakeQEPro,
+    SimulatedDDSAxis,
+    SimulatedUltraPump,
+    select_simulated_syringes,
+    simulated_pump,
+)
 from xpd_tools.optimization.legacy.tiled import (
     FakeTiledCatalog,
     FakeTiledRun,
@@ -68,9 +76,11 @@ def fake_qepro(
 
 
 @pytest.fixture
-def fake_pumps() -> dict[str, FakePump]:
+def fake_pumps(RE: RunEngine) -> dict[str, SimulatedDDSAxis | SimulatedUltraPump]:  # noqa: N803
     names = ("dds2_p1", "dds2_p2", "dds3_p1", "dds1_p1", "ultra2", "ultra1")
-    return {name: FakePump(name=name) for name in names}
+    pumps = {name: simulated_pump(name) for name in names}
+    RE(connect_halide_devices(pumps.values(), mock=True))
+    return pumps
 
 
 @pytest.fixture
@@ -138,7 +148,7 @@ def reference_config_factory(
 @pytest.fixture
 def plan_context_factory(
     fake_qepro: FakeQEPro,
-    fake_pumps: Mapping[str, FakePump],
+    fake_pumps: Mapping[str, SimulatedDDSAxis | SimulatedUltraPump],
     optical_signals: tuple[Signal, Signal, Signal],
     fake_area_detector: FakeAreaDetector,
 ) -> Callable[..., XrayUvvisPlanContext]:
@@ -177,6 +187,7 @@ def plan_context_factory(
                     ("I2", "dds3_p1", "ZnI2"),
                 )
             )
+        select_simulated_syringes((*configured_sources, *dilutions, *wash_cycles))
         return XrayUvvisPlanContext(
             qepro=fake_qepro,
             led=led,
