@@ -11,6 +11,7 @@ from ophyd import Signal
 
 from xpd_tools.optimization.plugins import XrayUvvisEvaluation
 from xpd_tools.optimization.plans import QualityPolicy, create_xray_uvvis_plan
+from xpd_tools.optimization.legacy.devices import sim_value
 
 
 def test_simulated_acquisition_evaluates_external_references(
@@ -99,7 +100,7 @@ def test_simulated_acquisition_evaluates_external_references(
     assert len(raw_run.streams["fluorescence"].data["QEPro_output"].values) == 2
     assert len(raw_run.streams["absorbance"].data["QEPro_output"].values) == 2
     assert fake_qepro.trigger_count == 4
-    assert all(pump.status.get() == "Stopped" for pump in fake_pumps.values())
+    assert all(sim_value(pump.status) == "Idle" for pump in fake_pumps.values())
     led, uv_shutter, fast_shutter = optical_signals
     assert (led.get(), uv_shutter.get(), fast_shutter.get()) == ("Low", "Low", 20)
     assert outcome["_id"] == 7

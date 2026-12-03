@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import threading
 from collections.abc import Mapping
 from types import SimpleNamespace
@@ -25,7 +27,11 @@ from xpd_tools.optimization.plans import (
     create_xray_screened_plan,
     create_xray_uvvis_plan,
 )
+from xpd_tools.optimization.plans import runtime
 from xpd_tools.optimization.plans.runtime import _cleanup_devices, _with_safe_cleanup
+from ophyd_async.core import set_mock_value
+
+from xpd_tools.optimization.legacy.devices import sim_value
 
 
 def _source(name: str, pump: Any) -> FlowSource:
@@ -142,7 +148,7 @@ def test_quality_gate_xray_and_canonical_metadata(
     assert start["xray_uvvis_config"]["sources"][0]["pump"] == "dds2_p1"
     assert start["xray_uvvis_config"]["xray"]["exposure"] == 0.25
     assert "flow_config" not in start
-    assert pump.status.get() == "Stopped"
+    assert sim_value(pump.status) == "Idle"
     assert safe_at_stop == [("Low", "Low", 20)]
 
 
@@ -328,14 +334,18 @@ def test_both_dilution_positions_use_total_source_rate(
     assert after.configurations[0]["infuse_rate"] == 60
     assert before.configurations[0]["infuse_unit"] == "ul/min"
     assert after.configurations[0]["target_unit"] == "ml"
-    assert (source.status.get(), before.status.get(), after.status.get()) == (
-        "Stopped",
-        "Stopped",
-        "Stopped",
+    assert (
+        sim_value(source.status),
+        sim_value(before.status),
+        sim_value(after.status),
+    ) == (
+        "Idle",
+        "Idle",
+        "Idle",
     )
 
 
-def test_partial_start_failure_cleans_only_successfully_started_pumps(
+def test_start_failure_stops_every_pump_it_tried_to_start(
     RE: RunEngine,
     fake_pumps: Mapping[str, Any],
     optical_signals: tuple[Signal, Signal, Signal],
@@ -348,7 +358,8 @@ def test_partial_start_failure_cleans_only_successfully_started_pumps(
         sources=(_source("A", first), _source("B", second)),
     )
 
-    with pytest.raises(RuntimeError, match="failed to start"):
+    # ophyd-async reports a failed command as a FailedStatus wrapping its error.
+    with pytest.raises(FailedStatus, match="failed to start"):
         RE(
             create_xray_uvvis_plan(context)(
                 [{"infusion_rate_A": 10, "infusion_rate_B": 20}], []
@@ -357,9 +368,11 @@ def test_partial_start_failure_cleans_only_successfully_started_pumps(
 
     assert first.start_count == 1
     assert first.stop_count == 2
-    assert first.status.get() == "Stopped"
+    assert sim_value(first.status) == "Idle"
+    # A start that is not confirmed may still have started the pump, so it is
+    # stopped in cleanup too.
     assert second.start_count == 1
-    assert second.stop_count == 1
+    assert second.stop_count == 2
     assert tuple(signal.get() for signal in optical_signals) == ("Low", "Low", 20)
 
 
@@ -377,10 +390,10 @@ def test_wash_failure_closes_devices_safely(
         wash_cycles=(WashCycle(pump=wash, rate_ul_min=500, duration_sec=0),),
     )
 
-    with pytest.raises(RuntimeError, match="failed to start"):
+    with pytest.raises(FailedStatus, match="failed to start"):
         RE(create_xray_uvvis_plan(context)([{"infusion_rate_CsPb": 10}], []))
 
-    assert source.status.get() == "Stopped"
+    assert sim_value(source.status) == "Idle"
     assert wash.start_count == 1
     assert tuple(signal.get() for signal in optical_signals) == ("Low", "Low", 20)
 
@@ -413,7 +426,7 @@ def test_scattering_failure_closes_shutter_and_pumps(
         RE(create_xray_uvvis_plan(context)([{"infusion_rate_CsPb": 10}], []))
 
     assert wrapped == [True]
-    assert source.status.get() == "Stopped"
+    assert sim_value(source.status) == "Idle"
     assert optical_signals[2].get() == 20
 
 
@@ -442,7 +455,7 @@ def test_cleanup_aggregates_failures_and_continues_safe_actions(
     assert isinstance(exc.value.__cause__, FailedStatus)
     assert first.stop_count == 2
     assert second.stop_count == 2
-    assert second.status.get() == "Stopped"
+    assert sim_value(second.status) == "Idle"
     assert tuple(signal.get() for signal in optical_signals) == ("Low", "Low", 20)
 
 
@@ -467,7 +480,7 @@ def test_cleanup_runs_when_plan_is_cancelled(
     finally:
         pause.cancel()
 
-    assert pump.status.get() == "Stopped"
+    assert sim_value(pump.status) == "Idle"
     assert tuple(signal.get() for signal in optical_signals) == ("Low", "Low", 20)
 
 
@@ -504,7 +517,7 @@ def test_create_xray_screened_plan_gates_without_recording_absorbance(
     assert event_streams == {"fluorescence", "fluorescence_quality", "scattering"}
     assert "absorbance" not in event_streams
     assert start["detectors"] == ["QEPro", "xray_detector"]
-    assert pump.status.get() == "Stopped"
+    assert sim_value(pump.status) == "Idle"
 
 
 def test_create_xray_plan_runs_without_uvvis_devices(
@@ -548,7 +561,7 @@ def test_create_xray_plan_runs_without_uvvis_devices(
     assert start["detectors"] == ["xray_detector"]
     assert "xray_config" in start
     assert "xray_uvvis_config" not in start
-    assert pump.status.get() == "Stopped"
+    assert sim_value(pump.status) == "Idle"
 
 
 def test_create_uvvis_plan_runs_without_xray_devices(
@@ -595,20 +608,35 @@ def test_create_uvvis_plan_runs_without_xray_devices(
     assert start["use_good_bad"] is False
     assert "uvvis_config" in start
     assert "xray_uvvis_config" not in start
-    assert pump.status.get() == "Stopped"
+    assert sim_value(pump.status) == "Idle"
 
 
+@dataclass
 class _CleanupPump:
-    """A pump whose stop_pump2 plan yields one message, optionally failing."""
+    """A pump for driving `_cleanup_devices` by hand, optionally failing to stop."""
 
-    def __init__(self, name: str, fail: bool = False) -> None:
-        self.name = name
-        self.fail = fail
+    name: str
+    fail: bool = False
 
-    def stop_pump2(self):
-        yield Msg("stop_pump", self)
-        if self.fail:
-            raise RuntimeError(f"{self.name} did not stop")
+
+@pytest.fixture
+def _stop_pumps_by_hand(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stand in for `stop_pumps` with one message per pump, failing as main's does."""
+
+    def stop_pumps(pumps: Any):
+        failures = []
+        for pump in pumps:
+            try:
+                yield Msg("stop_pump", pump)
+            except Exception as exc:  # e.g. a RequestStop thrown in: next pump
+                failures.append(exc)
+                continue
+            if pump.fail:
+                failures.append(RuntimeError(f"{pump.name} did not stop"))
+        if failures:
+            raise ExceptionGroup("Pump stop failures", failures)
+
+    monkeypatch.setattr(runtime, "stop_pumps", stop_pumps)
 
 
 def _drive(plan: Any, throw_at: int | None = None, exc: BaseException | None = None):
@@ -631,6 +659,7 @@ def _cleanup_context() -> Any:
     return SimpleNamespace(led="led", uv_shutter="uv_shutter", fast_shutter="shutter")
 
 
+@pytest.mark.usefixtures("_stop_pumps_by_hand")
 def test_stop_during_cleanup_finishes_cleanup_and_stays_a_stop() -> None:
     """A stop landing mid-cleanup must not become 'acquisition cleanup failed'."""
     pumps = [_CleanupPump("A"), _CleanupPump("B")]
@@ -645,6 +674,7 @@ def test_stop_during_cleanup_finishes_cleanup_and_stays_a_stop() -> None:
     assert outcome.__cause__ is None
 
 
+@pytest.mark.usefixtures("_stop_pumps_by_hand")
 def test_stop_during_cleanup_keeps_real_failures_as_its_cause() -> None:
     pumps = [_CleanupPump("A", fail=True), _CleanupPump("B")]
     _, outcome = _drive(
@@ -653,6 +683,25 @@ def test_stop_during_cleanup_keeps_real_failures_as_its_cause() -> None:
     assert isinstance(outcome, RequestStop)
     assert isinstance(outcome.__cause__, ExceptionGroup)
     assert [str(e) for e in outcome.__cause__.exceptions] == ["A did not stop"]
+
+
+def test_cleanup_stops_every_pump_in_one_batched_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every STOP goes out before any wait, so no pump runs on while another's
+    status is awaited (stop_pumps sends all STOPs first)."""
+    calls: list[list[str]] = []
+
+    def stop_pumps(pumps: Any):
+        calls.append([pump.name for pump in pumps])
+        yield Msg("stop_pumps")
+
+    monkeypatch.setattr(runtime, "stop_pumps", stop_pumps)
+    pumps = [_CleanupPump("A"), _CleanupPump("B"), _CleanupPump("A")]
+    pumps[2] = pumps[0]
+    _, outcome = _drive(_cleanup_devices(_cleanup_context(), pumps))
+    assert outcome is None
+    assert calls == [["B", "A"]]
 
 
 def test_stop_during_acquisition_stays_a_stop_when_cleanup_fails() -> None:
@@ -683,3 +732,19 @@ def test_real_acquisition_error_still_reports_the_cleanup_failure() -> None:
     _, outcome = _drive(_with_safe_cleanup(acquisition(), failing_cleanup))
     assert isinstance(outcome, ExceptionGroup)
     assert isinstance(outcome.__cause__, ValueError)
+
+
+def test_disabled_ultra_is_enabled_before_a_trial(
+    RE: RunEngine,
+    fake_pumps: Mapping[str, Any],
+    plan_context_factory: Any,
+) -> None:
+    """As the old Ultra set_infuse2 did: a disabled Ultra cannot report Infusing."""
+    ultra = fake_pumps["ultra1"]
+    set_mock_value(ultra.communication, "Disabled")
+    context = plan_context_factory(sources=(_source("CsPb", ultra),))
+
+    RE(create_xray_uvvis_plan(context)([{"infusion_rate_CsPb": 10}], []))
+
+    assert sim_value(ultra.communication) == "Enabled"
+    assert sim_value(ultra.update_pump) == "1 second"

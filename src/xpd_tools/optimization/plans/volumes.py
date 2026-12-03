@@ -71,7 +71,7 @@ def clear_infused_volumes(pumps):  # noqa: ANN001 -- see below
         - Plan messages.
     """
     for pump in pumps:
-        yield from bps.mv(pump.clear_infused, 1)
+        yield from bps.trigger(pump.clear_infused, wait=True)
 
 
 def _mixer_seconds(context: Any, rates: Sequence[float]) -> float:

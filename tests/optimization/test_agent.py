@@ -19,6 +19,7 @@ from xpd_tools.optimization.helpers.phases import Phase
 from xpd_tools.optimization.helpers.qepro import PlqyReference, SpectraFitSettings
 from xpd_tools.optimization.helpers.run import RunSettings
 from xpd_tools.optimization.plans import DilutionStage, FlowSource, WashCycle
+from xpd_tools.optimization.legacy.devices import sim_value
 
 
 @pytest.fixture
@@ -975,7 +976,7 @@ class TestBuildLocal:
 
         assert any(name == "start" for name, _ in documents)
         assert any(name == "stop" for name, _ in documents)
-        assert pump.status.get() == "Stopped"
+        assert sim_value(pump.status) == "Idle"
 
 
 class TestRunSettings:
@@ -1536,3 +1537,34 @@ class TestAcquisitionPlanKwargs:
         }
         with pytest.raises(ValueError, match="rate_unit must be 'ul/min'"):
             agent.register_acquisition_plans(fake_devices)
+
+
+def test_bound_plan_connects_only_the_devices_its_campaign_uses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unused pump's IOC must not become a prerequisite of the campaign."""
+    from xpd_tools.optimization import agent as agent_module
+
+    used, unused, qepro = object(), object(), object()
+    connected: list[Any] = []
+
+    def record(devices: Any, *, mock: bool = False):
+        connected.extend(devices)
+        yield from ()
+
+    def plan(*_: Any):
+        yield from ()
+
+    monkeypatch.setattr(agent_module, "connect_halide_devices", record)
+    context = SimpleNamespace(
+        sources=(SimpleNamespace(pump=used),),
+        dilutions=(),
+        wash_cycles=(),
+        qepro=qepro,
+    )
+    devices = {"dds2_p1": used, "ultra2": unused, "qepro": qepro}
+
+    list(agent_module._connecting(plan, devices, context)())
+
+    assert used in connected and qepro in connected
+    assert unused not in connected

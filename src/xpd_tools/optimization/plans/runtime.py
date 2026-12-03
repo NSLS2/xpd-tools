@@ -19,6 +19,13 @@ from xpd_tools.optimization.analysis import classify_pl
 from xpd_tools.optimization.helpers.beamline import XrayUvvisPlanContext
 from xpd_tools.optimization.helpers.sources import DilutionStage, FlowSource, WashCycle
 from xpd_tools.optimization.plans.volumes import VolumeTracker
+from xpd_tools.plans.pump_plans import (
+    configure_infusion,
+    enable_pumps,
+    start_infusion,
+    stop_pumps,
+)
+from xpd_tools.pumps import UltraSyringePump
 
 logger = logging.getLogger(__name__)
 
@@ -53,35 +60,55 @@ def _configure_and_start(
     started: list[Any],
 ):
     """Configure every nonzero pump before starting each one in order."""
-    for config, rate in settings:
-        if rate == 0:
-            continue
-        yield from config.pump.set_infuse2(
-            config.syringe_ml,
-            syringe_material=config.material,
-            set_target=config.set_target,
-            target_vol=config.target_ml,
-            target_unit="ml",
-            infuse_rate=rate,
-            infuse_unit="ul/min",
+    active = [(config, rate) for config, rate in settings if rate != 0]
+    for config, rate in active:
+        yield from configure_infusion(
+            [config.pump],
+            [config.syringe_ml],
+            [config.target_ml],
+            [rate],
+            [config.material],
+            [config.set_target],
+            rate_unit="ul/min",
         )
-    for config, rate in settings:
-        if rate == 0:
-            continue
-        yield from config.pump.infuse_pump2()
+    for config, rate in active:
+        # Listed before the start command, so cleanup stops it even if the start
+        # is not confirmed.
         started.append(config.pump)
+        yield from start_infusion([config.pump], [rate], rate_unit="ul/min")
+
+
+def _enable_disabled_ultras(pumps: Sequence[Any]):
+    """Re-enable an Ultra pump whose communication is disabled, as its old
+    set_infuse2 did: a disabled Ultra never reports Infusing. DDS pumps are left
+    as they are (their controller is shared by two axes)."""
+    for pump in pumps:
+        if not isinstance(pump, UltraSyringePump):
+            continue
+        if (yield from bps.rd(pump.communication)) == "Disabled":
+            yield from enable_pumps([pump], update="1 second")
 
 
 def _batch_stop_pumps(pumps: Sequence[Any]):
-    """Send STOP to all pumps concurrently, then wait for all confirmations."""
+    """Stop every pump with one `stop_pumps` call, which sends every STOP before
+    waiting on any, so no pump keeps infusing while another's status is awaited.
+    A stop/abort among the failures is raised in preference to them."""
     unique = _unique_devices(pumps)
     if not unique:
         return
-    group = f"stop_{uuid4().hex}"
-    for pump in unique:
-        yield from bps.abs_set(pump.pump_stop, 1, group=group)
-    yield from bps.wait(group)
-    yield from bps.sleep(1)
+    try:
+        yield from stop_pumps(unique)
+    except ExceptionGroup as group:
+        control = [
+            e for e in group.exceptions if isinstance(e, RunEngineControlException)
+        ]
+        failures = [e for e in group.exceptions if e not in control]
+        if control:
+            cause = ExceptionGroup("Pump stop failures", failures) if failures else None
+            raise control[0] from cause
+        if len(failures) == 1:
+            raise failures[0] from None
+        raise
 
 
 def _stop_running(pumps: Sequence[Any], started: list[Any]):
@@ -156,6 +183,7 @@ def _run_pump_sequence_and_measure(
             *(cycle.pump for cycle in context.wash_cycles),
         ]
     )
+    yield from _enable_disabled_ultras(all_pumps)
     yield from volumes.check(rates)  # RefillRequired before any pump moves
     yield from _batch_stop_pumps(all_pumps)
 
@@ -390,14 +418,19 @@ def _measure_scattering(context: XrayUvvisPlanContext):
 def _cleanup_devices(context: XrayUvvisPlanContext, started: Sequence[Any]):
     """Attempt every pump and optical safe-state action before raising failures."""
     errors: list[Exception] = []
-    # Send all STOP commands before waiting on any, so no pump keeps running while
-    # another's confirmation is awaited.
+    # One `stop_pumps` call sends every STOP before waiting on any, and attempts
+    # every pump even when one fails or a stop/abort lands mid-call.
     try:
-        yield from _batch_stop_pumps(list(reversed(_unique_devices(started))))
+        yield from stop_pumps(list(reversed(_unique_devices(started))))
+    except ExceptionGroup as group:
+        for exc in group.exceptions:
+            if not isinstance(exc, RunEngineControlException):
+                logger.error("Failed to stop a pump during cleanup", exc_info=exc)
+            errors.append(exc)
     except RunEngineControlException as exc:  # stop/abort: keep cleaning up
         errors.append(exc)
     except Exception as exc:
-        logger.exception("Failed to stop one or more pumps during cleanup")
+        logger.exception("Failed to stop pumps during cleanup")
         errors.append(exc)
     for signal, value, label in (
         (getattr(context, "led", None), "Low", "LED"),

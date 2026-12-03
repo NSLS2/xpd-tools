@@ -11,7 +11,12 @@ from ophyd import Signal
 from xpd_tools.optimization.helpers.beamline import XrayPlanContext, XraySettings
 from xpd_tools.optimization.helpers.phases import Phase
 from xpd_tools.optimization.helpers.qepro import PlqyReference
-from xpd_tools.optimization.legacy.devices import FakeAreaDetector, FakePump
+from xpd_tools.optimization.devices import connect_halide_devices
+from xpd_tools.optimization.legacy.devices import (
+    FakeAreaDetector,
+    select_simulated_syringes,
+    simulated_pump,
+)
 from xpd_tools.optimization.plans import (
     FlowSource,
     QualityPolicy,
@@ -81,7 +86,7 @@ def test_build_simulated_tiled_clients_mixes_phase_pdfs(
     assert call_kwargs["rstep"] == 0.05
     assert call_kwargs["r"] == (1.0, 22.0)
 
-    pump = FakePump(name="dds2_p1")
+    pump = simulated_pump("dds2_p1")
     context = XrayPlanContext(
         led=Signal(name="led", value="Low"),
         fast_shutter=Signal(name="fast_shutter", value=20),
@@ -101,6 +106,8 @@ def test_build_simulated_tiled_clients_mixes_phase_pdfs(
         residence_time_ratio=0.0,
         xray=XraySettings(exposure=0.1, frame_acq_time=0.1),
     )
+    RE(connect_halide_devices([pump], mock=True))
+    select_simulated_syringes(context.sources)
     plan = create_xray_plan(context)
 
     result = RE(plan([{"_id": 1, "infusion_rate_CsPb": 25.0}], []))

@@ -1,16 +1,32 @@
-"""Simulated ophyd devices matching the shape `plans/runtime.py` needs."""
+"""Simulated devices matching the shape `plans/runtime.py` needs."""
 
 from __future__ import annotations
 
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 import numpy as np
-from bluesky import plan_stubs as bps
+from bluesky.run_engine import call_in_bluesky_event_loop
 from ophyd import Component as Cpt
 from ophyd import Device, Signal
 from ophyd.status import DeviceStatus
+from ophyd_async.core import (
+    DeviceMock,
+    callback_on_mock_execute,
+    callback_on_mock_put,
+    default_mock_class,
+    set_mock_value,
+)
+
+from xpd_tools.optimization.devices import HalideDevices
+from xpd_tools.pumps import (
+    DDSSyringeAxis,
+    DDSSyringeAxisMock,
+    UltraSyringePump,
+    UltraSyringePumpMock,
+    rate_limits,
+)
 
 
 class FakeQEPro(Device):
@@ -46,86 +62,137 @@ class FakeQEPro(Device):
         return status
 
 
-class FakePump(Device):
-    """Simulated New Era syringe pump: set_infuse2/infuse_pump2/stop_pump2."""
+class _SimulatedPumpMock(DeviceMock):
+    """xpd-tools' pump mock, plus an infused-volume counter and test hooks.
 
-    read_infuse_rate = Cpt(Signal, value=0.0)
-    read_infuse_rate_unit = Cpt(Signal, value="ul/min")
-    status = Cpt(Signal, value="Stopped")
-    # Infused-volume counter like the real pumps' IVOLUME:RBV: rate x running time,
-    # added when the pump stops; putting 1 to clear_infused resets it.
-    read_infused = Cpt(Signal, value=0.0)
-    read_infused_unit = Cpt(Signal, value="ml")
-    clear_infused = Cpt(Signal, value=0)
+    Main's mock (idle state, default 50 mL steel DDS panel, flow commands) runs
+    first. On top: like the real pumps' IVOLUME:RBV, the counter grows by rate x
+    running time, added when the pump stops; clearing resets it. A pump's
+    `fail_start` or `fail_stop_call` makes the matching command fail.
+    """
 
-    def __init__(
-        self,
-        *args: Any,
-        fail_start: bool = False,
-        fail_stop_call: int | None = None,
-        **kwargs: Any,
-    ) -> None:
-        super().__init__(*args, **kwargs)
-        self.fail_start = fail_start
-        self.fail_stop_call = fail_stop_call
-        self.configurations: list[dict[str, Any]] = []
+    async def connect(self, device: Any) -> None:
+        base = (
+            DDSSyringeAxisMock()
+            if isinstance(device, DDSSyringeAxis)
+            else UltraSyringePumpMock()
+        )
+        await base.connect(device)
+        set_mock_value(device.read_infuse_rate_unit, "ul/min")
+        set_mock_value(device.read_infused_unit, "ml")
+        last: dict[str, Any] = {"target_unit": "ml", "target_vol": 0.0}
+
+        def on_rate(value: float) -> None:
+            set_mock_value(device.read_infuse_rate, value)
+            device.configurations.append(
+                {
+                    "infuse_rate": value,
+                    "infuse_unit": last.get("infuse_unit", "ul/min"),
+                    "target_vol": last["target_vol"],
+                    "target_unit": last["target_unit"],
+                }
+            )
+
+        def on_rate_unit(value: str) -> None:
+            last["infuse_unit"] = value
+            set_mock_value(device.read_infuse_rate_unit, value)
+
+        def on_start() -> None:
+            device.start_count += 1
+            if device.fail_start:
+                raise RuntimeError(f"failed to start {device.name}")
+            device.infusing_since = time.monotonic()
+            set_mock_value(device.status, "Infusing")
+
+        async def on_stop() -> None:
+            device.stop_count += 1
+            if device.fail_stop_call == device.stop_count:
+                raise RuntimeError(f"failed to stop {device.name}")
+            if device.infusing_since is not None:
+                minutes = (time.monotonic() - device.infusing_since) / 60
+                rate = await device.read_infuse_rate.get_value()
+                infused = await device.read_infused.get_value()
+                set_mock_value(device.read_infused, infused + rate / 1000 * minutes)
+                device.infusing_since = None
+            set_mock_value(device.status, "Idle")
+
+        callback_on_mock_put(device.infuse_rate, on_rate)
+        callback_on_mock_put(device.infuse_rate_unit, on_rate_unit)
+        callback_on_mock_put(device.target_vol, lambda v: last.update(target_vol=v))
+        callback_on_mock_put(
+            device.target_vol_unit, lambda v: last.update(target_unit=v)
+        )
+        callback_on_mock_execute(device.pump_infuse, on_start)
+        callback_on_mock_execute(device.pump_stop, on_stop)
+        callback_on_mock_execute(
+            device.clear_infused, lambda: set_mock_value(device.read_infused, 0.0)
+        )
+
+
+class _SimulatedPump:
+    """Test hooks shared by the simulated pumps."""
+
+    def _init_simulation(self) -> None:
+        self.fail_start = False
+        self.fail_stop_call: int | None = None
         self.start_count = 0
         self.stop_count = 0
-        self._infusing_since: float | None = None
-        self.clear_infused.subscribe(self._on_clear, run=False)
+        self.configurations: list[dict[str, Any]] = []
+        self.infusing_since: float | None = None
 
-    def _on_clear(self, value: Any, **kwargs: Any) -> None:
-        if value:
-            self.read_infused.put(0.0)
 
-    def set_infuse2(
-        self,
-        input_size: float,
-        *,
-        syringe_material: str,
-        set_target: bool,
-        target_vol: float,
-        target_unit: str,
-        infuse_rate: float,
-        infuse_unit: str,
-    ):
-        self.configurations.append(
-            {
-                "input_size": input_size,
-                "syringe_material": syringe_material,
-                "set_target": set_target,
-                "target_vol": target_vol,
-                "target_unit": target_unit,
-                "infuse_rate": infuse_rate,
-                "infuse_unit": infuse_unit,
-            }
-        )
-        yield from bps.mv(
-            self.read_infuse_rate,
-            infuse_rate,
-            self.read_infuse_rate_unit,
-            infuse_unit,
-        )
+@default_mock_class(_SimulatedPumpMock)
+class SimulatedDDSAxis(DDSSyringeAxis, _SimulatedPump):
+    """A DDS pump axis for simulated campaigns and tests (connect in mock mode)."""
 
-    def infuse_pump2(self):
-        self.start_count += 1
-        if self.fail_start:
-            raise RuntimeError(f"failed to start {self.name}")
-        yield from bps.mv(self.status, "Infusing")
-        self._infusing_since = time.monotonic()
+    def __init__(self, prefix: str = "SIM:", name: str = "") -> None:
+        self._init_simulation()
+        super().__init__(prefix, name=name)
 
-    def stop_pump2(self):
-        self.stop_count += 1
-        if self.fail_stop_call == self.stop_count:
-            raise RuntimeError(f"failed to stop {self.name}")
-        if self._infusing_since is not None:
-            minutes = (time.monotonic() - self._infusing_since) / 60
-            infused = (
-                self.read_infused.get() + self.read_infuse_rate.get() / 1000 * minutes
-            )
-            self._infusing_since = None
-            yield from bps.mv(self.read_infused, infused)
-        yield from bps.mv(self.status, "Stopped")
+
+@default_mock_class(_SimulatedPumpMock)
+class SimulatedUltraPump(UltraSyringePump, _SimulatedPump):
+    """An Ultra pump for simulated campaigns and tests (connect in mock mode)."""
+
+    def __init__(self, prefix: str = "SIM:", name: str = "") -> None:
+        self._init_simulation()
+        super().__init__(prefix, name=name)
+
+
+def simulated_pump(pump_id: str) -> SimulatedDDSAxis | SimulatedUltraPump:
+    """A simulated pump of the right kind for a pump id (`ultra*` or a DDS axis)."""
+    if pump_id.startswith("ultra"):
+        return SimulatedUltraPump(name=pump_id)
+    return SimulatedDDSAxis(name=pump_id)
+
+
+def sim_value(signal: Any) -> Any:
+    """Read an ophyd-async signal's value outside a plan (needs a RunEngine)."""
+    return call_in_bluesky_event_loop(signal.get_value())
+
+
+def select_simulated_syringes(items: Iterable[Any]) -> None:
+    """Show each item's syringe on its mock-connected DDS pump's panel.
+
+    The real controller reports the syringe selected on its panel, and
+    `configure_infusion` refuses a configuration that does not match it. In a
+    simulation, the panel shows whatever syringe the campaign configured.
+
+    Parameters
+    ----------
+    items : iterable
+        Flow sources, dilution stages or wash cycles bound to their pumps.
+    """
+    for item in items:
+        pump = item.pump
+        if not isinstance(pump, DDSSyringeAxis):
+            continue
+        minimum, maximum = rate_limits(pump, item.material, item.syringe_ml)
+        for direction in ("infuse", "withdraw"):
+            set_mock_value(getattr(pump, f"read_min_{direction}"), minimum)
+            set_mock_value(getattr(pump, f"read_min_{direction}_unit"), "nl/min")
+            set_mock_value(getattr(pump, f"read_max_{direction}"), maximum)
+            set_mock_value(getattr(pump, f"read_max_{direction}_unit"), "ml/min")
 
 
 class FakeAreaDetector(Device):
@@ -159,16 +226,22 @@ class FakeAreaDetector(Device):
 _PUMP_IDS = ("dds1_p1", "dds2_p1", "dds2_p2", "dds3_p1", "dds3_p2", "ultra1", "ultra2")
 
 
-def build_xpd_objects() -> dict[str, Any]:
-    """Build a full set of simulated devices for `BuildAgent.build_local()`."""
-    devices: dict[str, Any] = {
-        "led": Signal(name="led", value="Low"),
-        "uv_shutter": Signal(name="uv_shutter", value="Low"),
-        "fast_shutter": Signal(name="fast_shutter", value=20),
-        "qepro": FakeQEPro(name="QEPro"),
-        "xray_detector": FakeAreaDetector(name="xray_detector"),
-    }
-    devices.update({pump_id: FakePump(name=pump_id) for pump_id in _PUMP_IDS})
+def build_xpd_objects() -> HalideDevices:
+    """Build a full set of simulated devices for `BuildAgent.build_local()`.
+
+    The pumps are ophyd-async devices, connected in mock mode by the bound plan.
+    """
+    devices = HalideDevices(
+        {
+            "led": Signal(name="led", value="Low"),
+            "uv_shutter": Signal(name="uv_shutter", value="Low"),
+            "fast_shutter": Signal(name="fast_shutter", value=20),
+            "qepro": FakeQEPro(name="QEPro"),
+            "xray_detector": FakeAreaDetector(name="xray_detector"),
+        },
+        mock=True,
+    )
+    devices.update({pump_id: simulated_pump(pump_id) for pump_id in _PUMP_IDS})
     return devices
 
 

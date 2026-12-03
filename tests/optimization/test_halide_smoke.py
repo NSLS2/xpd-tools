@@ -167,9 +167,9 @@ class TestBuildHalideDevicesMock:
     def test_pumps_have_required_attributes(self, mock_devices):
         for key in ("dds2_p1", "dds2_p2", "dds3_p1", "dds3_p2", "ultra1", "ultra2"):
             pump = mock_devices[key]
-            assert hasattr(pump, "set_infuse2"), f"{key} missing set_infuse2"
-            assert hasattr(pump, "infuse_pump2"), f"{key} missing infuse_pump2"
-            assert hasattr(pump, "stop_pump2"), f"{key} missing stop_pump2"
+            # What runtime.py's pump plans (xpd_tools.plans.pump_plans) drive
+            for attribute in ("pump_infuse", "pump_stop", "infuse_rate", "status"):
+                assert hasattr(pump, attribute), f"{key} missing {attribute}"
 
     def test_qepro_has_required_attributes(self, mock_devices):
         qepro = mock_devices["qepro"]
@@ -763,6 +763,9 @@ class TestHalideDeviceConnections:
 
     @pytest.fixture(scope="class")
     def live_devices(self) -> dict[str, Any]:
+        from bluesky import RunEngine
+
+        self.__class__._run_engine = RunEngine()  # the pumps connect in its loop
         return build_halide_devices(mock=False)
 
     @pytest.fixture(scope="class")
@@ -1068,3 +1071,46 @@ class TestScriptEquivalence:
         finally:
             for patcher in patchers:
                 patcher.stop()
+
+
+def test_a_failed_or_cancelled_connect_is_not_connected() -> None:
+    import asyncio
+
+    from xpd_tools.optimization.devices import _is_connected
+    from xpd_tools.pumps import UltraSyringePump
+
+    loop = asyncio.new_event_loop()
+    try:
+        pump = UltraSyringePump("SIM:", name="pump")
+        assert not _is_connected(pump)
+
+        failed = loop.create_future()
+        failed.set_exception(RuntimeError("IOC down"))
+        pump._connect_task = failed
+        assert not _is_connected(pump)
+
+        cancelled = loop.create_future()
+        cancelled.cancel()
+        pump._connect_task = cancelled
+        assert not _is_connected(pump)
+
+        done = loop.create_future()
+        done.set_result(None)
+        pump._connect_task = done
+        assert _is_connected(pump)
+    finally:
+        loop.close()
+
+
+def test_checking_ophyd_async_devices_needs_a_run_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from bluesky import run_engine
+
+    from xpd_tools.pumps import UltraSyringePump
+
+    monkeypatch.setattr(run_engine, "_bluesky_event_loop", None)
+    with pytest.raises(RuntimeError, match="RunEngine"):
+        check_halide_connections(
+            {"ultra1": UltraSyringePump("SIM:", name="ultra1")}, timeout=0.1
+        )
