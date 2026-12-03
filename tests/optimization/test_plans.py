@@ -626,7 +626,11 @@ def _stop_pumps_by_hand(monkeypatch: pytest.MonkeyPatch) -> None:
     def stop_pumps(pumps: Any):
         failures = []
         for pump in pumps:
-            yield Msg("stop_pump", pump)
+            try:
+                yield Msg("stop_pump", pump)
+            except Exception as exc:  # e.g. a RequestStop thrown in: next pump
+                failures.append(exc)
+                continue
             if pump.fail:
                 failures.append(RuntimeError(f"{pump.name} did not stop"))
         if failures:
@@ -679,6 +683,25 @@ def test_stop_during_cleanup_keeps_real_failures_as_its_cause() -> None:
     assert isinstance(outcome, RequestStop)
     assert isinstance(outcome.__cause__, ExceptionGroup)
     assert [str(e) for e in outcome.__cause__.exceptions] == ["A did not stop"]
+
+
+def test_cleanup_stops_every_pump_in_one_batched_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every STOP goes out before any wait, so no pump runs on while another's
+    status is awaited (stop_pumps sends all STOPs first)."""
+    calls: list[list[str]] = []
+
+    def stop_pumps(pumps: Any):
+        calls.append([pump.name for pump in pumps])
+        yield Msg("stop_pumps")
+
+    monkeypatch.setattr(runtime, "stop_pumps", stop_pumps)
+    pumps = [_CleanupPump("A"), _CleanupPump("B"), _CleanupPump("A")]
+    pumps[2] = pumps[0]
+    _, outcome = _drive(_cleanup_devices(_cleanup_context(), pumps))
+    assert outcome is None
+    assert calls == [["B", "A"]]
 
 
 def test_stop_during_acquisition_stays_a_stop_when_cleanup_fails() -> None:

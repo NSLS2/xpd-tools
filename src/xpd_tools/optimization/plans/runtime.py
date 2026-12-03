@@ -18,7 +18,6 @@ from ophyd import Signal
 from xpd_tools.optimization.analysis import classify_pl
 from xpd_tools.optimization.helpers.beamline import XrayUvvisPlanContext
 from xpd_tools.optimization.helpers.sources import DilutionStage, FlowSource, WashCycle
-from xpd_tools.optimization.plans.metadata import _device_name
 from xpd_tools.optimization.plans.volumes import VolumeTracker
 from xpd_tools.plans.pump_plans import (
     configure_infusion,
@@ -79,16 +78,6 @@ def _configure_and_start(
         yield from start_infusion([config.pump], [rate], rate_unit="ul/min")
 
 
-def _stop_pump(pump: Any):
-    """Stop one pump, raising its own error rather than a one-member group."""
-    try:
-        yield from stop_pumps([pump])
-    except ExceptionGroup as group:
-        if len(group.exceptions) == 1:
-            raise group.exceptions[0] from None
-        raise
-
-
 def _enable_disabled_ultras(pumps: Sequence[Any]):
     """Re-enable an Ultra pump whose communication is disabled, as its old
     set_infuse2 did: a disabled Ultra never reports Infusing. DDS pumps are left
@@ -100,10 +89,33 @@ def _enable_disabled_ultras(pumps: Sequence[Any]):
             yield from enable_pumps([pump], update="1 second")
 
 
+def _batch_stop_pumps(pumps: Sequence[Any]):
+    """Stop every pump with one `stop_pumps` call, which sends every STOP before
+    waiting on any, so no pump keeps infusing while another's status is awaited.
+    A stop/abort among the failures is raised in preference to them."""
+    unique = _unique_devices(pumps)
+    if not unique:
+        return
+    try:
+        yield from stop_pumps(unique)
+    except ExceptionGroup as group:
+        control = [
+            e for e in group.exceptions if isinstance(e, RunEngineControlException)
+        ]
+        failures = [e for e in group.exceptions if e not in control]
+        if control:
+            cause = ExceptionGroup("Pump stop failures", failures) if failures else None
+            raise control[0] from cause
+        if len(failures) == 1:
+            raise failures[0] from None
+        raise
+
+
 def _stop_running(pumps: Sequence[Any], started: list[Any]):
-    for pump in _unique_devices(pumps):
-        yield from _stop_pump(pump)
-        started[:] = [running for running in started if running is not pump]
+    unique = _unique_devices(pumps)
+    yield from _batch_stop_pumps(unique)
+    stopped = set(map(id, unique))
+    started[:] = [p for p in started if id(p) not in stopped]
 
 
 def _wait_for_equilibrium(
@@ -173,8 +185,7 @@ def _run_pump_sequence_and_measure(
     )
     yield from _enable_disabled_ultras(all_pumps)
     yield from volumes.check(rates)  # RefillRequired before any pump moves
-    for pump in all_pumps:
-        yield from _stop_pump(pump)
+    yield from _batch_stop_pumps(all_pumps)
 
     yield from _configure_and_start(
         tuple(zip(context.sources, rates, strict=True)),
@@ -407,14 +418,20 @@ def _measure_scattering(context: XrayUvvisPlanContext):
 def _cleanup_devices(context: XrayUvvisPlanContext, started: Sequence[Any]):
     """Attempt every pump and optical safe-state action before raising failures."""
     errors: list[Exception] = []
-    for pump in reversed(_unique_devices(started)):
-        try:
-            yield from _stop_pump(pump)
-        except RunEngineControlException as exc:  # stop/abort: keep cleaning up
+    # One `stop_pumps` call sends every STOP before waiting on any, and attempts
+    # every pump even when one fails or a stop/abort lands mid-call.
+    try:
+        yield from stop_pumps(list(reversed(_unique_devices(started))))
+    except ExceptionGroup as group:
+        for exc in group.exceptions:
+            if not isinstance(exc, RunEngineControlException):
+                logger.error("Failed to stop a pump during cleanup", exc_info=exc)
             errors.append(exc)
-        except Exception as exc:
-            logger.exception("Failed to stop pump %s", _device_name(pump))
-            errors.append(exc)
+    except RunEngineControlException as exc:  # stop/abort: keep cleaning up
+        errors.append(exc)
+    except Exception as exc:
+        logger.exception("Failed to stop pumps during cleanup")
+        errors.append(exc)
     for signal, value, label in (
         (getattr(context, "led", None), "Low", "LED"),
         (getattr(context, "uv_shutter", None), "Low", "UV shutter"),
