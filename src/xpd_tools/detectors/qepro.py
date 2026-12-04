@@ -5,11 +5,11 @@
 
 """Ophyd-async interface for QEPro spectrometers.
 
-    qepro.correction    -- Dark, Reference, None
-    qepro.spectrum_type -- Corrected Sample (fluorescence),
-        Absorption, Reference, Dark
-    qepro.x_axis        -- wavelength array
-    qepro.output        -- spectrum array
+qepro.correction    -- Dark, Reference, None
+qepro.spectrum_type -- Corrected Sample (fluorescence),
+    Absorption, Reference, Dark
+qepro.x_axis        -- wavelength array
+qepro.output        -- spectrum array
 """
 
 import asyncio
@@ -167,8 +167,12 @@ class QEPro(StandardReadable, EpicsDevice):
 
     # Togglable features
     strobe: A[SignalRW[bool], PvSuffix.rbv("STROBE")]
-    electric_dark_correction: A[SignalRW[bool], PvSuffix.rbv("EDC"), Format.UNCACHED_SIGNAL]
-    non_linearity_correction: A[SignalRW[bool], PvSuffix.rbv("NLC"), Format.UNCACHED_SIGNAL]
+    electric_dark_correction: A[
+        SignalRW[bool], PvSuffix.rbv("EDC"), Format.UNCACHED_SIGNAL
+    ]
+    non_linearity_correction: A[
+        SignalRW[bool], PvSuffix.rbv("NLC"), Format.UNCACHED_SIGNAL
+    ]
     shutter: A[SignalRW[bool], PvSuffix.rbv("SHUTTER")]
 
     # Thermal electric cooler
