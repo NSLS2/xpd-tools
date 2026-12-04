@@ -100,25 +100,26 @@ async def test_qepro_feature_masks(qepro: QEPro, feature_name: str, mask: int) -
 
 
 async def test_qepro_tec_set_completes_only_within_tolerance(qepro: QEPro) -> None:
-    tec_enabled = asyncio.Event()
+    # Intercept the setpoint write so the mock auto-update of curr_tec_temp doesn't
+    # fire — we drive curr_tec_temp manually to verify tolerance gating.
+    setpoint_written = asyncio.Event()
 
-    def hold_temperature(enabled: bool) -> None:
-        if enabled:
-            tec_enabled.set()
+    def hold_temperature(value: float) -> None:
+        setpoint_written.set()
 
-    callback_on_mock_put(qepro.tec_device.tec, hold_temperature)
-    status = qepro.tec_device.set(20.0)
+    callback_on_mock_put(qepro.tec_device.tec_temp, hold_temperature)
+    status = qepro.tec_device.set(25.0)  # initial curr is 20.0, well outside tolerance
 
-    await asyncio.wait_for(tec_enabled.wait(), timeout=1)
+    await asyncio.wait_for(setpoint_written.wait(), timeout=1)
     await _next_loop_turn()
-    assert await qepro.tec_device.tec_temp.get_value() == 20.0
+    assert await qepro.tec_device.tec_temp.get_value() == 25.0
     assert not status.done
 
-    set_mock_value(qepro.tec_device.curr_tec_temp, 21.0)
+    set_mock_value(qepro.tec_device.curr_tec_temp, 26.5)  # 1.5 away — not in tolerance
     await _next_loop_turn()
     assert not status.done
 
-    set_mock_value(qepro.tec_device.curr_tec_temp, 20.5)
+    set_mock_value(qepro.tec_device.curr_tec_temp, 25.5)  # 0.5 away — in tolerance
     await status
     assert status.success
 
@@ -129,6 +130,15 @@ async def test_qepro_tec_mock_completes_temperature_change(qepro: QEPro) -> None
     await status
 
     assert await qepro.tec_device.curr_tec_temp.get_value() == 25.0
+
+
+async def test_qepro_tec_set_returns_immediately_when_already_at_target(
+    qepro: QEPro,
+) -> None:
+    # curr_tec_temp starts at 20.0; 20.3 is within the default tolerance of 1.0.
+    status = qepro.tec_device.set(20.3)
+    await asyncio.wait_for(asyncio.shield(status), timeout=1)
+    assert status.success
 
 
 async def test_qepro_trigger_completes_on_collect_falling_edge(qepro: QEPro) -> None:

@@ -53,12 +53,17 @@ class QEProTEC(StandardReadable, EpicsDevice):
 
     @AsyncStatus.wrap
     async def set(self, value: float) -> None:
-        """Set the cooler temperature and wait for an in-tolerance update."""
+        """Set the cooler temperature setpoint and wait for an in-tolerance reading.
+
+        Does not enable the TEC cooler; call ``tec.set(True)`` separately if needed.
+        Returns immediately when the current temperature is already within tolerance.
+        """
         updates = observe_value(self.curr_tec_temp)
         try:
-            await anext(updates)
+            initial = await anext(updates)
             await self.tec_temp.set(value)
-            await self.tec.set(True)
+            if abs(initial - value) < self.tolerance:
+                return
             async for current in updates:
                 if abs(current - value) < self.tolerance:
                     return
@@ -127,12 +132,8 @@ class QEProMock(DeviceMock["QEPro"]):
         set_mock_value(device.correction, "Reference")
         set_mock_value(device.trigger_mode, "Normal")
 
-        async def _on_tec_enabled(enabled: bool) -> None:
-            if enabled:
-                set_mock_value(
-                    device.tec_device.curr_tec_temp,
-                    await device.tec_device.tec_temp.get_value(),
-                )
+        def _on_tec_temp_write(temp: float) -> None:
+            set_mock_value(device.tec_device.curr_tec_temp, temp)
 
         def _on_acquire_write(collect: bool) -> None:
             if collect:
@@ -145,7 +146,7 @@ class QEProMock(DeviceMock["QEPro"]):
                 device.output, spectra.get(spectrum_type, np.zeros_like(x_axis))
             )
 
-        callback_on_mock_put(device.tec_device.tec, _on_tec_enabled)
+        callback_on_mock_put(device.tec_device.tec_temp, _on_tec_temp_write)
         callback_on_mock_put(device.acquire, _on_acquire_write)
         callback_on_mock_put(device.spectrum_type, _on_spectrum_type_write)
 
