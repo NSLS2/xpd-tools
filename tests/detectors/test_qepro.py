@@ -135,9 +135,20 @@ async def test_qepro_tec_mock_completes_temperature_change(qepro: QEPro) -> None
 async def test_qepro_tec_set_returns_immediately_when_already_at_target(
     qepro: QEPro,
 ) -> None:
+    # Intercept tec_temp writes so the mock auto-update of curr_tec_temp never fires.
+    # If the early-return is what completes the status, it still finishes; if only
+    # the subscription loop could complete it, the status would hang forever here.
+    setpoint_written = asyncio.Event()
+
+    def hold_temperature(value: float) -> None:
+        setpoint_written.set()
+
+    callback_on_mock_put(qepro.tec_device.tec_temp, hold_temperature)
     # curr_tec_temp starts at 20.0; 20.3 is within the default tolerance of 1.0.
     status = qepro.tec_device.set(20.3)
-    await asyncio.wait_for(asyncio.shield(status), timeout=1)
+    await asyncio.wait_for(setpoint_written.wait(), timeout=1)
+    await _next_loop_turn()
+    assert status.done
     assert status.success
 
 

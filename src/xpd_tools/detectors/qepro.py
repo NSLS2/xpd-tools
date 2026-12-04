@@ -63,10 +63,10 @@ class QEProTEC(StandardReadable, EpicsDevice):
         try:
             initial = await anext(updates)
             await self.tec_temp.set(value)
-            if abs(initial - value) < self.tolerance:
-                return
             if not await self.tec.get_value():
                 await self.tec.set(True)
+            if abs(initial - value) < self.tolerance:
+                return
             async for current in updates:
                 if abs(current - value) < self.tolerance:
                     return
