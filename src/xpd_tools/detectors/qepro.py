@@ -55,8 +55,9 @@ class QEProTEC(StandardReadable, EpicsDevice):
     async def set(self, value: float) -> None:
         """Set the cooler temperature setpoint and wait for an in-tolerance reading.
 
-        Does not enable the TEC cooler; call ``tec.set(True)`` separately if needed.
         Returns immediately when the current temperature is already within tolerance.
+        Enables the TEC cooler only if it is not already on, so repeated calls do
+        not toggle it unnecessarily.
         """
         updates = observe_value(self.curr_tec_temp)
         try:
@@ -64,6 +65,8 @@ class QEProTEC(StandardReadable, EpicsDevice):
             await self.tec_temp.set(value)
             if abs(initial - value) < self.tolerance:
                 return
+            if not await self.tec.get_value():
+                await self.tec.set(True)
             async for current in updates:
                 if abs(current - value) < self.tolerance:
                     return
