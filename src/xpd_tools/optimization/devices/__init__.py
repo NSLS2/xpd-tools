@@ -404,7 +404,7 @@ def _check_liveness(key: str, device: Any, report: ConnectionReport) -> None:
                         report.liveness_detail = f"status={val!r} (NO_ALARM)"
 
         elif key == "qepro":
-            connected_val = device.device_connected.get()
+            connected_val = _value(device.device_connected)
             report.alive = bool(connected_val)
             report.liveness_detail = f"CONNECTED_RBV={connected_val}"
 

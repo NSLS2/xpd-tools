@@ -3,7 +3,14 @@
 # dependencies = []
 # ///
 
-"""Ophyd-async interface for QEPro spectrometers."""
+"""Ophyd-async interface for QEPro spectrometers.
+
+qepro.correction    -- Dark, Reference, None
+qepro.spectrum_type -- Corrected Sample (fluorescence),
+    Absorption, Reference, Dark
+qepro.x_axis        -- wavelength array
+qepro.output        -- spectrum array
+"""
 
 import asyncio
 from typing import Annotated as A
@@ -160,8 +167,12 @@ class QEPro(StandardReadable, EpicsDevice):
 
     # Togglable features
     strobe: A[SignalRW[bool], PvSuffix.rbv("STROBE")]
-    electric_dark_correction: A[SignalRW[bool], PvSuffix.rbv("EDC")]
-    non_linearity_correction: A[SignalRW[bool], PvSuffix.rbv("NLC")]
+    electric_dark_correction: A[
+        SignalRW[bool], PvSuffix.rbv("EDC"), Format.UNCACHED_SIGNAL
+    ]
+    non_linearity_correction: A[
+        SignalRW[bool], PvSuffix.rbv("NLC"), Format.UNCACHED_SIGNAL
+    ]
     shutter: A[SignalRW[bool], PvSuffix.rbv("SHUTTER")]
 
     # Thermal electric cooler
@@ -210,11 +221,11 @@ class QEPro(StandardReadable, EpicsDevice):
 
     # Collection settings and trigger
     acquire: A[SignalRW[bool], PvSuffix.rbv("COLLECT")]
-    collect_mode: A[SignalRW[str], PvSuffix.rbv("COLLECT_MODE")]
+    collect_mode: A[SignalRW[str], PvSuffix.rbv("COLLECT_MODE"), Format.UNCACHED_SIGNAL]
     spectrum_type: A[
         SignalRW[str], PvSuffix.rbv("SPECTRUM_TYPE"), Format.UNCACHED_SIGNAL
     ]
-    correction: A[SignalRW[str], PvSuffix.rbv("CORRECTION")]
+    correction: A[SignalRW[str], PvSuffix.rbv("CORRECTION"), Format.UNCACHED_SIGNAL]
     trigger_mode: A[SignalRW[str], PvSuffix.rbv("TRIGGER_MODE")]
 
     def __init__(self, prefix: str = "", *, name: str = "") -> None:
