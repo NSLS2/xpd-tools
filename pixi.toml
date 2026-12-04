@@ -12,14 +12,17 @@ bluesky-tiled-plugins = ">=2.0.9,<3"
 redis-json-dict = ">=0.2.2,<0.3"
 rich = ">=15.0.0,<16"
 scipy = ">=1.17.1,<2"
+ipykernel = ">=7.4.0,<8"
 
 [pypi-dependencies]
 xpd-tools = { path = ".", editable = true }
 # From PyPI, not conda-forge: their conda builds pull in conda epics-base (via
 # pyepics), a second EPICS base beside epicscorelibs that crashes Python at exit.
 bluesky = ">=1.15.1"
-nslsii = ">=0.12.0,<0.13"
-ophyd-async = { git = "https://github.com/bluesky/ophyd-async", rev = "main" }
+nslsii = ">=0.13.1, <0.14"
+ophyd-async = { version = ">=0.21.5, <0.22", extras = ["ca", "pva"] }
+hdf5plugin = ">=7.1.0, <8"
+papermill = ">=2.7.0, <3"
 
 [feature.profile.dependencies]
 
@@ -40,6 +43,34 @@ pyside6 = ">=6.9.0,<6.13"
 [feature.terminal.tasks.start]
 # Extra arguments, e.g. `--mock`, are forwarded to the profile
 cmd = "test -n \"$BS_PROFILE\" || (echo 'BS_PROFILE is not set, e.g. BS_PROFILE=xpdd' && exit 1) && unset SESSION_MANAGER PYTHONPATH PYTHONUSERBASE && MPLBACKEND=qtagg ipython -i src/xpd_tools/profiles/$BS_PROFILE.py --"
+
+[feature.terminal.tasks.xpdd]
+# Convenience task for xpdd profile (no need to set BS_PROFILE)
+cmd = "unset SESSION_MANAGER PYTHONPATH PYTHONUSERBASE && MPLBACKEND=qtagg ipython -i src/xpd_tools/profiles/xpdd.py"
+
+[feature.optimization.dependencies]
+# The autonomous (optimization) campaign: PyTorch CPU from conda-forge (the PyPI
+# wheels pull CUDA), and the analysis/fitting libraries it imports.
+pytorch-cpu = ">=2.5"
+scikit-learn = "*"
+pandas = "*"
+pymatgen = ">=2025.6"
+"diffpy.pdffit2" = "==1.5.1"
+"diffpy.structure" = "==3.3.1"
+mp-api = ">=0.45"
+# ophyd-async needs pydantic-numpy, which caps pydantic and ruamel.yaml; the
+# optimization stack would otherwise pull newer ones.
+pydantic = ">=2.12.5,<2.13"
+"ruamel.yaml" = ">=0.18.5,<0.19"
+# gpytorch (via bluesky-adaptive[ax] -> botorch) caps mpmath; sympy would pull newer.
+mpmath = ">=0.19,<=1.3"
+
+[feature.optimization.pypi-dependencies]
+# From PyPI for the same epics-base reason as above (ophyd pulls pyepics).
+ax-platform = ">=1.3,<1.4"
+bluesky-adaptive = { version = ">=1.0", extras = ["ax", "queueserver"] }
+bluesky-queueserver-api = ">=0.0.13,<0.0.14"
+ophyd = ">=1.11,<2"
 
 [feature.py311.dependencies]
 python = "3.11.*"
@@ -73,15 +104,17 @@ type-check = "pyright src tests"
 [environments]
 # Base environments
 default = { solve-group = "default" }
-dev = { features = ["profile", "terminal", "dev"], solve-group = "default" }
+dev = { features = ["profile", "terminal", "optimization", "dev"], solve-group = "default" }
 
 # Profile environments
 terminal = { features = ["profile", "terminal"], solve-group = "default" }
+# The autonomous campaign: the terminal environment plus PyTorch and the fitting libraries.
+optimization = { features = ["profile", "terminal", "optimization"], solve-group = "default" }
 
 # Python version specific environments for CI
-py311 = { features = ["profile", "terminal", "dev", "py311"], solve-group = "py311" }
-py312 = { features = ["profile", "terminal", "dev", "py312"], solve-group = "py312" }
-py313 = { features = ["profile", "terminal", "dev", "py313"], solve-group = "py313" }
+py311 = { features = ["profile", "terminal", "optimization", "dev", "py311"], solve-group = "py311" }
+py312 = { features = ["profile", "terminal", "optimization", "dev", "py312"], solve-group = "py312" }
+py313 = { features = ["profile", "terminal", "optimization", "dev", "py313"], solve-group = "py313" }
 
 # Queueserver environment
 qs = { features = ["profile", "qs"], solve-group = "qs" }

@@ -1,7 +1,7 @@
 """Acquisition plans for XPD beamline at NSLS-II."""
 
 from .acquisition_settings_plans import acquisition_settings_plans
-from .plans import PANDA_COUNTER_LIMIT, single_axis_flyscan
+from .plans import PANDA_COUNTER_LIMIT, compute_flyscan_models, single_axis_flyscan
 from .psylotech_plans import go_to_load, load_series_flyscan, psylotech_flyscan
 from .pump_plans import (
     clear_pumps,
@@ -26,6 +26,7 @@ __all__ = [
     "PANDA_COUNTER_LIMIT",
     "acquisition_settings_plans",
     "clear_pumps",
+    "compute_flyscan_models",
     "configure_infusion",
     "configure_qepro",
     "configure_withdrawal",
