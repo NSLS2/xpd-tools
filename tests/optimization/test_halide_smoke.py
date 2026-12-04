@@ -698,23 +698,22 @@ class TestRealDeviceClasses:
         assert d.name == "test_dds"
 
     def test_syrng_dds_ax_instantiates(self):
-        from xpd_tools.optimization.devices.pumps import SyrngDDS, SyrngDDSAxis
+        from xpd_tools.optimization.devices.pumps import SyrngDDSAxis
 
-        parent = SyrngDDS("TEST:", name="test_dds_parent")
-        ax = SyrngDDSAxis("TEST:AX:", name="test_dds_ax", parent=parent)
+        ax = SyrngDDSAxis("TEST:AX:", name="test_dds_ax")
         assert ax.name == "test_dds_ax"
-        assert hasattr(ax, "set_infuse2")
-        assert hasattr(ax, "infuse_pump2")
-        assert hasattr(ax, "stop_pump2")
+        assert hasattr(ax, "pump_infuse")
+        assert hasattr(ax, "pump_stop")
+        assert hasattr(ax, "infuse_rate")
 
     def test_syrng_ultra_instantiates(self):
         from xpd_tools.optimization.devices.pumps import SyrngUltra
 
         d = SyrngUltra("TEST:", name="test_ultra")
         assert d.name == "test_ultra"
-        assert hasattr(d, "set_infuse2")
-        assert hasattr(d, "infuse_pump2")
-        assert hasattr(d, "stop_pump2")
+        assert hasattr(d, "pump_infuse")
+        assert hasattr(d, "pump_stop")
+        assert hasattr(d, "infuse_rate")
 
     def test_qepro_instantiates(self):
         from xpd_tools.optimization.devices.qepro import QEPro
