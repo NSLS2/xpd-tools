@@ -145,10 +145,12 @@ async def test_qepro_tec_set_returns_immediately_when_already_at_target(
 
     callback_on_mock_put(qepro.tec_device.tec_temp, hold_temperature)
     # curr_tec_temp starts at 20.0; 20.3 is within the default tolerance of 1.0.
+    # With curr_tec_temp frozen (hold_temperature never updates it), only the
+    # early-return path can complete the status — the subscription loop would wait
+    # forever. A timeout here means the early return is not firing.
     status = qepro.tec_device.set(20.3)
     await asyncio.wait_for(setpoint_written.wait(), timeout=1)
-    await _next_loop_turn()
-    assert status.done
+    await asyncio.wait_for(asyncio.shield(status), timeout=1)
     assert status.success
 
 
