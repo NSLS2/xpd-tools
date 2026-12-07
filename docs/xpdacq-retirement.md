@@ -84,8 +84,8 @@ Each PR adds one thing and its tests. Nothing in the profile changes until 3.10.
 | 3.5 | Exposure setup through `prepare`, for `pe1c` and the Pilatus, as `qserver`'s `_pre_plan` does. PerkinElmer: frames = total exposure ÷ `frame_acq_time`, rounded up (1.1 s at 0.5 s per frame is 3 frames); an exposure shorter than one frame is refused, as xpdAcq does. Pilatus: one frame of the whole exposure (`_pre_plan` sets its `acquire_time` and `acquire_period` to the exposure). | Mock test: each detector is prepared with the requested exposure and frame count, including a PerkinElmer exposure that is not a whole number of frames |
 | 3.6 | `open_shutter` / `close_shutter` stubs and a per-step stub that opens only around `trigger_and_read`. All are no-ops when `shutter_control` is false. They use the fast-shutter device from transition step 1.1. | Mock test: shutter states across a two-point scan |
 | 3.7 | `ct(detector, exposure)` and a step plan. The gas plan's `_nstep` is not a plan: it turns a range into a point count and step size that are passed to `bp.scan`. 3.7 ports that helper and adds the step plan built on it. Both plans are wrapped with 3.1 and 3.6; the metadata comes from the RunEngine (3.9). | Mock test: one `ct` produces a dark run then a light run with every key above; the helper gives the same points as `_nstep` |
-| 3.8 | `start_beamtime(proposal_id, saf, wavelength=None)` writes `RE.md["bt_wavelength"]` when given and the `bt_*` keys pdfstream's output folder needs (see [Beamtime](#beamtime-sync-experiment-instead-of-bt)); the rest comes from sync-experiment. No `end_beamtime`: switching to the next proposal ends the last one. | Mock test with a fake sync-experiment: every `bt_*` key changes with the proposal |
-| 3.9 | `install(RE, settings)` adds the preprocessors of 3.2 to 3.4 to `RE.preprocessors` and attaches the subscriptions (Tiled, the zmq publisher). `sample_md(i)` returns a spreadsheet sample's metadata (by index or name) for `RE(plan, **sample_md(i))`. No `xrun`. | Mock test: `RE(ct(...), **sample_md(0))` puts the sample keys and the preprocessor keys in the start document, and a plain `RE(count(...))` carries the preprocessor keys |
+| 3.8 | Routing metadata per proposal (#86): `Beamtimes` keeps one record (`bt_piLast`, `bt_safN`, `bt_uid`, `bt_wavelength`) per `data_session` in the xpd-tools DB, and the preprocessor `beamtime_routing` adds the record of the proposal current in `RE.md` to each run. A run is refused when that proposal has no record, or when its own metadata names another proposal or other `bt_*` values. `start_beamtime(proposal_id, saf, wavelength=None)` runs sync-experiment, then `Beamtimes.start` (see [Beamtime](#beamtime-sync-experiment-instead-of-bt)). No `end_beamtime`: switching to the next proposal ends the last one. | Mock test: stale `bt_*` left in `RE.md` don't reach the run (fails without the preprocessor: the run carries the earlier beamtime); a switch with no beamtime started refuses the run; a `user_md` from another beamtime is refused; a beamtime started in bsui routes the worker's runs |
+| 3.9 | `install(RE, settings)` adds the preprocessors of 3.2 to 3.4 and 3.8's `beamtime_routing` to `RE.preprocessors` and attaches the subscriptions (Tiled, the zmq publisher). `sample_md(i)` returns a spreadsheet sample's metadata (by index or name) for `RE(plan, **sample_md(i))`. No `xrun`. | Mock test: `RE(ct(...), **sample_md(0))` puts the sample keys and the preprocessor keys in the start document, and a plain `RE(count(...))` carries the preprocessor keys |
 | 3.10 | Profile switch, done in xpd-tools' C-hutch profile `profiles/collection.py` (#56): open the xpd-tools DB (nslsii's `open_redis_client(redis_ssl=True, redis_db=N)`, with N from the `[redis.<endstation>.xpdtools]` section ansible writes; see [Redis](#redis-the-xpd-tools-db)), create the settings on it and their plans, call `install(RE)`, drop xpdAcq's `xrun` (scripts already moved to `RE(plan, **sample_md(i))`), and replace the `glbl`/`bt` calls with the above. `RE.md` already points at the endstation's Redis over TLS there (`initialize_run_engine`). xpd-profile-collection then stops defining the C-hutch session; any of its branches still used at a workstation drops `xpdacq` from `pixi.toml` in its own PR. | Beamline test at XPD before merge |
 
 Dependencies: 3.1 needs 3.0, 3.5 and 3.6. 3.2 needs 3.0. 3.5 needs 3.0. 3.7 needs 3.1 to 3.6. 3.9 needs 3.2 to 3.4
@@ -103,15 +103,18 @@ on top and copies `cycle` and `data_session` into it. sync-experiment writes `da
 
 pdfstream reads four of the `bt_*` keys xpdAcq adds to every run: `bt_wavelength` (`wavelength_key`), and
 `bt_piLast`, `bt_safN` and `bt_uid`, which name its output folder (`directory_template`). So those four stay, and
-3.8 sets them whenever the proposal changes. Stale values are the failure to design out: TJ reports that `bt`
-settings left from an earlier proposal once sent pdfstream's output to the wrong folder on ws3.
+3.8 keeps them per proposal, not in `RE.md`. Stale values are the failure to design out: the autonomous runs of
+2026-11-09/10 were filed under `pass-320910/Zhang_319732_77805a25`, a beamtime older than the current proposal.
+`RE.md` is shared by every session on the endstation, xpdAcq's beamtime setter copies a session's beamtime YAML
+(including the `data_session` it was made under) into it, and sync-experiment never resets `bt_*`. So 3.8 keys
+each record by `data_session` and adds it to a run when the run opens, for the proposal current at that moment.
 
 | xpdAcq | After |
 |---|---|
-| `bt_piLast` | kept; set by `start_beamtime` from `proposal.pi_name` (sync-experiment) |
-| `bt_safN` | kept; passed to `start_beamtime`. A proposal can have more than one approved SAF, so it is not derived |
-| `bt_uid` | kept; a new value from each `start_beamtime` |
-| `bt_wavelength` | kept, as `RE.md["bt_wavelength"]` (3.8) |
+| `bt_piLast` | kept, in the proposal's record; from `proposal.pi_name` (sync-experiment) unless given |
+| `bt_safN` | kept, in the proposal's record; passed to `start_beamtime`. A proposal can have more than one approved SAF, so it is not derived |
+| `bt_uid` | kept, in the proposal's record; a new value from each `start_beamtime` |
+| `bt_wavelength` | kept, in the proposal's record when given (3.8) |
 | `bt_experimenters` | dropped, since nothing reads it |
 | `xpdUser/` workspace, archive at end of beamtime | dropped; data lives in the proposal directories |
 | `bt.scanplans` (`ct_1`, `ct_60`) | `ct(detector, 1)`, `ct(detector, 60)` |
@@ -127,8 +130,8 @@ and settings kept there would appear in every start document.
 - **Ansible:** one entry, `xpdtools: <N>`, in the `bluesky_redis_config` role's `bluesky_redis_config_dbs` for
   xf28id2. Workstations then get a `[redis.<endstation>.xpdtools]` section in
   `/etc/bluesky/bluesky_redis_config.toml`. `nslsii`'s `open_redis_client(redis_db=N)` already supports it.
-- **What goes in:** the acquisition settings (3.0), the dark list (3.1) and the current calibration per detector
-  (3.2). Nothing else for now.
+- **What goes in:** the acquisition settings (3.0), the dark list (3.1), the current calibration per detector
+  (3.2) and one beamtime record per proposal (3.8, prefix `beamtime:`, no TTL). Nothing else for now.
 - **Limits to design for:**
   - dark keys get a TTL (`dark_window`), so they clear themselves. The current calibration gets none: at the 8 GB
     limit Redis evicts only keys that have a TTL, and an expired calibration would silently drop `calibration_md`
