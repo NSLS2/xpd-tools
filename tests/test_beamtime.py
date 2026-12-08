@@ -169,3 +169,33 @@ def test_start_needs_a_proposal_and_a_pi():
 def test_record_refuses_a_wavelength_that_is_not_positive(wavelength):
     with pytest.raises(ValueError, match="wavelength"):
         BeamtimeRecord("Ghose", "319622", "a6f55bff", wavelength)
+
+
+def test_plan_metadata_with_no_proposal_is_refused():
+    """Copilot on #86: md={"data_session": None} replaced the proposal in RE.md."""
+    re_md, tools = FakeRedis(), FakeRedis()
+    RE = make_re(re_md, tools)
+    sync_experiment(RE.md, "320961", "Sanjit Ghose")
+    beamtimes(tools).start(RE.md, 319622)
+
+    with pytest.raises(BeamtimeRoutingError, match="names None"):
+        start_docs(RE, bp.count([], md={"data_session": None}))
+
+
+@pytest.mark.parametrize("source", ["RE.md", "plan"])
+@pytest.mark.parametrize(
+    "stale", [{"bt_wavelength": 0.1823}, {"bt_experimenters": ["Zhang"]}]
+)
+def test_bt_keys_the_beamtime_does_not_set_do_not_reach_the_run(source, stale):
+    """Copilot on #86: with no wavelength recorded, an earlier beamtime's was kept."""
+    re_md, tools = FakeRedis(), FakeRedis()
+    RE = make_re(re_md, tools)
+    sync_experiment(RE.md, "320961", "Sanjit Ghose")
+    beamtimes(tools).start(RE.md, 319622)  # no wavelength
+    if source == "RE.md":
+        RE.md.update(stale)
+        (start,) = start_docs(RE, bp.count([]))
+        assert all(start[key] is None for key in stale)
+    else:
+        with pytest.raises(BeamtimeRoutingError, match="differs from the beamtime"):
+            start_docs(RE, bp.count([], md=stale))

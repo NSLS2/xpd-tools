@@ -142,9 +142,12 @@ def beamtime_routing(
 
     Append it to ``RE.preprocessors``. At each ``open_run`` it reads ``data_session``
     from ``metadata`` (``RE.md``) and adds that proposal's ``bt_*`` keys, which win over
-    any left in ``RE.md``. It refuses the run, before anything is written, when the
-    proposal has no record, or when the plan's own metadata names another proposal or
-    other ``bt_*`` values (e.g. a ``user_md`` saved during an earlier beamtime).
+    any left in ``RE.md``. Every ``bt_*`` key comes from the record: one it does not
+    set (e.g. ``bt_wavelength`` when unknown) is written as None, so an earlier
+    beamtime's value left in ``RE.md`` never reaches the run. It refuses the run, before
+    anything is written, when the proposal has no record, or when the plan's own
+    metadata names another proposal (``None`` included) or other ``bt_*`` values (e.g.
+    a ``user_md`` saved during an earlier beamtime).
     """
 
     def add_routing(msg: Msg) -> Msg:
@@ -154,7 +157,7 @@ def beamtime_routing(
         if not data_session:
             raise BeamtimeRoutingError("RE.md has no data_session: run start_beamtime")
         given = msg.kwargs.get("data_session")
-        if given is not None and given != data_session:
+        if "data_session" in msg.kwargs and given != data_session:
             raise BeamtimeRoutingError(
                 f"the run's metadata names {given}, but the current proposal is "
                 f"{data_session}"
@@ -166,6 +169,9 @@ def beamtime_routing(
                 "(proposal, saf) before taking data"
             )
         routing = record.run_metadata()
+        for key in (*metadata, *msg.kwargs):
+            if key.startswith("bt_"):
+                routing.setdefault(key, None)
         conflicts = {
             key: msg.kwargs[key]
             for key, value in routing.items()
