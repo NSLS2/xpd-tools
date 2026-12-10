@@ -16,6 +16,7 @@ from ophyd_async.fastcs.panda import HDFPanda
 
 from xpd_tools.detectors.utils import get_detector_acq_times
 
+from ..devices.motors import FlyscanMotor
 from ..flyers import (
     SingleAxisFlyableLogic,
     SingleAxisFlyscanInfo,
@@ -23,7 +24,6 @@ from ..flyers import (
     construct_fly_info_models,
     default_ttl_out,
 )
-from ..motors import FlyscanMotor
 
 logger = logging.getLogger(__name__)
 

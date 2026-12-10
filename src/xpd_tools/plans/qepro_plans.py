@@ -4,7 +4,7 @@ import bluesky.plan_stubs as bps
 import bluesky.preprocessors as bpp
 
 from xpd_tools.detectors import QEPro
-from xpd_tools.light_path import UVVisLightPath
+from xpd_tools.devices.light_path import UVVisLightPath
 
 
 def configure_qepro(

@@ -10,8 +10,8 @@ from ophyd_async.core import (
     set_mock_value,
 )
 
-from xpd_tools import shutter as shutter_module
-from xpd_tools.shutter import (
+from xpd_tools.devices import shutter as shutter_module
+from xpd_tools.devices.shutter import (
     FastShutter,
     FastShutterStatus,
     PPSShutter,
