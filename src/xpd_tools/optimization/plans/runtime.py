@@ -25,7 +25,7 @@ from xpd_tools.plans.pump_plans import (
     start_infusion,
     stop_pumps,
 )
-from xpd_tools.pumps import UltraSyringePump
+from xpd_tools.devices import UltraSyringePump
 
 logger = logging.getLogger(__name__)
 

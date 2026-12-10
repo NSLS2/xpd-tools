@@ -6,7 +6,7 @@ import pytest
 from ophyd_async.core import callback_on_mock_put, init_devices, set_mock_value
 from scipy.signal import find_peaks
 
-from xpd_tools.detectors import QEPro
+from xpd_tools.devices import QEPro
 
 FEATURE_MASKS = [
     ("has_nlc_feature", 32),

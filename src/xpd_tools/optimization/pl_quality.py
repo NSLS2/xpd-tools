@@ -12,8 +12,8 @@ from bluesky.utils import MsgGenerator
 from event_model import Event, EventDescriptor
 from ophyd_async.core import SignalR, soft_signal_r_and_setter
 
-from xpd_tools.detectors import QEPro
-from xpd_tools.light_path import UVVisLightPath
+from xpd_tools.devices import QEPro
+from xpd_tools.devices import UVVisLightPath
 from xpd_tools.optimization.analysis import classify_pl
 from xpd_tools.plans.qepro_plans import measure_fluorescence
 

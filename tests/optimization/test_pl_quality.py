@@ -12,8 +12,8 @@ import pytest
 from bluesky.run_engine import RunEngine
 from ophyd_async.core import callback_on_mock_put, set_mock_value
 
-from xpd_tools.detectors import QEPro
-from xpd_tools.light_path import UVVisLightPath
+from xpd_tools.devices import QEPro
+from xpd_tools.devices import UVVisLightPath
 from xpd_tools.optimization.pl_quality import (
     NO_PEAK_WAVELENGTH,
     PLQualityMonitor,

@@ -35,7 +35,12 @@ from xpd_tools.detectors.utils import set_plugin_queue_sizes, set_proc_filter_ty
 from xpd_tools.flyers import SingleAxisFlyableLogic
 from xpd_tools.motors import RotationMotor
 from xpd_tools.plans.plans import compute_flyscan_models
-from xpd_tools.shutter import Shutter, ensure_shutter_closed, ensure_shutter_open
+from xpd_tools.shutter import (
+    FastShutter,
+    Shutter,
+    ensure_shutter_closed,
+    ensure_shutter_open,
+)
 from xpd_tools.specs import TOMO_DARK_FLAT_V1, TOMO_FLYSCAN_V1, spec_md
 from xpd_tools.tomo.utils import (
     ROTATION_STREAM,
@@ -88,13 +93,13 @@ def _shutters(
     use_shutter: bool,
     fe_shutter: Shutter | None,
     photon_shutter: Shutter | None,
-    fast_shutter: Shutter | None,
-) -> tuple[list[Shutter], Shutter | None]:
+    fast_shutter: Shutter | FastShutter | None,
+) -> tuple[list[Shutter], Shutter | FastShutter | None]:
     """Resolve the shutters, or return no shutters if shutters are not used.
 
     Returns
     -------
-    tuple[list[Shutter], Shutter | None]
+    tuple[list[Shutter], Shutter | FastShutter | None]
         The shutters that must already be open (front-end and photon), which
         the plan only checks, and the fast shutter, which the plan opens and
         closes.
@@ -108,7 +113,7 @@ def _shutters(
         ),
     ]
     fast_shutter = ensure_available(
-        Shutter, fast_shutter, DEFAULT_DEVICE_NAMES["fast_shutter"]
+        (Shutter, FastShutter), fast_shutter, DEFAULT_DEVICE_NAMES["fast_shutter"]
     )
     return beam_shutters, fast_shutter
 
@@ -139,7 +144,7 @@ def tomo_dark_flat(
     sample_out_motor: AsyncEpicsMotor | None = None,
     fe_shutter: Shutter | None = None,
     photon_shutter: Shutter | None = None,
-    fast_shutter: Shutter | None = None,
+    fast_shutter: Shutter | FastShutter | None = None,
     md: dict[str, Any] | None = None,
 ) -> MsgGenerator[str]:
     """Take dark and flat images for tomography, in one run.
@@ -183,7 +188,7 @@ def tomo_dark_flat(
     photon_shutter : Shutter | None, default None
         The photon shutter, which must already be open; None uses
         ``photon_shutter``.
-    fast_shutter : Shutter | None, default None
+    fast_shutter : Shutter | FastShutter | None, default None
         The fast shutter the plan opens and closes; None uses ``fast_shutter``.
     md : dict[str, Any] | None, default None
         Extra metadata for the run's start document.
@@ -295,7 +300,7 @@ def tomo_flyscan(
     rot_motor: RotationMotor | None = None,
     fe_shutter: Shutter | None = None,
     photon_shutter: Shutter | None = None,
-    fast_shutter: Shutter | None = None,
+    fast_shutter: Shutter | FastShutter | None = None,
     md: dict[str, Any] | None = None,
 ) -> MsgGenerator[str]:
     """Take a single tomography fly scan, triggered by the PandA.
@@ -357,7 +362,7 @@ def tomo_flyscan(
     photon_shutter : Shutter | None, default None
         The photon shutter, which must already be open; None uses
         ``photon_shutter``.
-    fast_shutter : Shutter | None, default None
+    fast_shutter : Shutter | FastShutter | None, default None
         The fast shutter the plan opens and closes; None uses ``fast_shutter``.
     md : dict[str, Any] | None, default None
         Extra metadata for the run's start document.
@@ -660,7 +665,7 @@ def tomo_nd_step_scan(
     rot_motor: RotationMotor | None = None,
     fe_shutter: Shutter | None = None,
     photon_shutter: Shutter | None = None,
-    fast_shutter: Shutter | None = None,
+    fast_shutter: Shutter | FastShutter | None = None,
 ) -> MsgGenerator[None]:
     """Take a tomography flyscan at each point of an N-D grid of step motors.
 
@@ -739,7 +744,7 @@ def tomo_nd_step_scan(
     photon_shutter : Shutter | None, default None
         The photon shutter, which must already be open; None uses
         ``photon_shutter``.
-    fast_shutter : Shutter | None, default None
+    fast_shutter : Shutter | FastShutter | None, default None
         The fast shutter; None uses ``fast_shutter``.
 
     Raises
@@ -926,7 +931,7 @@ def tomo_flyscan_loop(
     rot_motor: RotationMotor | None = None,
     fe_shutter: Shutter | None = None,
     photon_shutter: Shutter | None = None,
-    fast_shutter: Shutter | None = None,
+    fast_shutter: Shutter | FastShutter | None = None,
 ) -> MsgGenerator[None]:
     """Take repeated tomography flyscans in place, with darks/flats around them.
 
@@ -983,7 +988,7 @@ def tomo_flyscan_loop(
     photon_shutter : Shutter | None, default None
         The photon shutter, which must already be open; None uses
         ``photon_shutter``.
-    fast_shutter : Shutter | None, default None
+    fast_shutter : Shutter | FastShutter | None, default None
         The fast shutter; None uses ``fast_shutter``.
     """
     yield from tomo_nd_step_scan(
@@ -1039,7 +1044,7 @@ def tomo_1d_step_scan(
     rot_motor: RotationMotor | None = None,
     fe_shutter: Shutter | None = None,
     photon_shutter: Shutter | None = None,
-    fast_shutter: Shutter | None = None,
+    fast_shutter: Shutter | FastShutter | None = None,
 ) -> MsgGenerator[None]:
     """Take a tomography flyscan at each point along one step motor.
 
@@ -1103,7 +1108,7 @@ def tomo_1d_step_scan(
     photon_shutter : Shutter | None, default None
         The photon shutter, which must already be open; None uses
         ``photon_shutter``.
-    fast_shutter : Shutter | None, default None
+    fast_shutter : Shutter | FastShutter | None, default None
         The fast shutter; None uses ``fast_shutter``.
     """
     yield from tomo_nd_step_scan(
@@ -1167,7 +1172,7 @@ def tomo_2d_step_scan(
     rot_motor: RotationMotor | None = None,
     fe_shutter: Shutter | None = None,
     photon_shutter: Shutter | None = None,
-    fast_shutter: Shutter | None = None,
+    fast_shutter: Shutter | FastShutter | None = None,
 ) -> MsgGenerator[None]:
     """Take a tomography flyscan at each point of a 2-D grid of step motors.
 
@@ -1241,7 +1246,7 @@ def tomo_2d_step_scan(
     photon_shutter : Shutter | None, default None
         The photon shutter, which must already be open; None uses
         ``photon_shutter``.
-    fast_shutter : Shutter | None, default None
+    fast_shutter : Shutter | FastShutter | None, default None
         The fast shutter; None uses ``fast_shutter``.
     """
     yield from tomo_nd_step_scan(

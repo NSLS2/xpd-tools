@@ -28,8 +28,7 @@ from panda_sim import (
     add_pcomp_inp,
 )
 
-from xpd_tools.detectors.pilatus4 import Pilatus4Detector
-from xpd_tools.motors import RotationMotor
+from xpd_tools.devices import Pilatus4Detector, RotationMotor
 from xpd_tools.plans import single_axis_flyscan
 
 NUM_IMAGES = 11
@@ -80,7 +79,7 @@ def _setup_flyscan_coordination(panda, motor, pilatus, num_images: int):
 
             asyncio.ensure_future(_simulate_captures())
 
-        # Call original motor mock callback (VelocityRespectingMotorMock)
+        # Call the motor's own mock callback (VeloAndAcclRespectingMotorMock)
         if original_motor_cb:
             return original_motor_cb(value)
 

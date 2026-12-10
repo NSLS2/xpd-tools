@@ -1076,7 +1076,7 @@ def test_a_failed_or_cancelled_connect_is_not_connected() -> None:
     import asyncio
 
     from xpd_tools.optimization.devices import _is_connected
-    from xpd_tools.pumps import UltraSyringePump
+    from xpd_tools.devices import UltraSyringePump
 
     loop = asyncio.new_event_loop()
     try:
@@ -1106,7 +1106,7 @@ def test_checking_ophyd_async_devices_needs_a_run_engine(
 ) -> None:
     from bluesky import run_engine
 
-    from xpd_tools.pumps import UltraSyringePump
+    from xpd_tools.devices import UltraSyringePump
 
     monkeypatch.setattr(run_engine, "_bluesky_event_loop", None)
     with pytest.raises(RuntimeError, match="RunEngine"):

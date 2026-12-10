@@ -99,16 +99,24 @@ def start_beamtime(proposal_id: int, verbose: bool = True) -> None:
 
 NSVarT = TypeVar("NSVarT")
 
+#: One type, or a tuple of types any of which is accepted (as `isinstance` takes).
+NSTypes = type[NSVarT] | tuple[type[NSVarT], ...]
 
-def get_obj_from_ipython_ns(var_name: str, var_type: type[NSVarT]) -> NSVarT | None:
+
+def _type_names(var_type: "NSTypes[Any]") -> str:
+    types = var_type if isinstance(var_type, tuple) else (var_type,)
+    return " or ".join(t.__name__ for t in types)
+
+
+def get_obj_from_ipython_ns(var_name: str, var_type: NSTypes[NSVarT]) -> NSVarT | None:
     """Get an object of a given type from the IPython namespace, if it exists.
 
     Parameters
     ----------
     var_name : str
         The name of the object in the IPython namespace.
-    var_type : type[NSVarT]
-        The expected type of the object.
+    var_type : type or tuple of types
+        The expected type of the object, or several, any of which is accepted.
 
     Returns
     -------
@@ -125,7 +133,7 @@ def get_obj_from_ipython_ns(var_name: str, var_type: type[NSVarT]) -> NSVarT | N
 
 
 def ensure_available(
-    var_type: type[NSVarT], value: NSVarT | None, ns_name: str
+    var_type: NSTypes[NSVarT], value: NSVarT | None, ns_name: str
 ) -> NSVarT:
     """Return a device passed to a plan, or find it in the IPython namespace.
 
@@ -136,8 +144,8 @@ def ensure_available(
 
     Parameters
     ----------
-    var_type : type[NSVarT]
-        The expected type of the object.
+    var_type : type or tuple of types
+        The expected type of the object, or several, any of which is accepted.
     value : NSVarT | None
         The object passed to the plan, or None to look it up.
     ns_name : str
@@ -159,13 +167,13 @@ def ensure_available(
         return value
     if value is not None:
         raise TypeError(
-            f"{ns_name} must be of type {var_type.__name__} or None, "
+            f"{ns_name} must be of type {_type_names(var_type)} or None, "
             f"is {type(value).__name__}"
         )
     found = get_obj_from_ipython_ns(ns_name, var_type)
     if found is not None:
         return found
     raise ValueError(
-        f"No {var_type.__name__} was passed, and none is named {ns_name!r} in the "
+        f"No {_type_names(var_type)} was passed, and none is named {ns_name!r} in the "
         "IPython namespace."
     )

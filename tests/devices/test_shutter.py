@@ -1,8 +1,12 @@
-"""Tests for the shutter devices and plan stubs."""
+"""Tests for XPD's fast shutter and the shutter plan stubs.
+
+nslsii's `Shutter` is tested upstream; here it is only the input to the plan stubs.
+"""
 
 import pytest
 from bluesky.run_engine import RunEngine, call_in_bluesky_event_loop
 from bluesky.utils import FailedStatus
+from nslsii.ophyd_async.devices import Shutter, ShutterStatus
 from ophyd_async.core import (
     callback_on_mock_execute,
     get_mock_put,
@@ -10,13 +14,10 @@ from ophyd_async.core import (
     set_mock_value,
 )
 
-from xpd_tools import shutter as shutter_module
-from xpd_tools.shutter import (
+import xpd_tools.devices.shutters as shutter_module
+from xpd_tools.devices import (
     FastShutter,
     FastShutterStatus,
-    PPSShutter,
-    Shutter,
-    ShutterStatus,
     ensure_shutter_closed,
     ensure_shutter_open,
     ensure_shutter_state,
@@ -37,26 +38,6 @@ async def shutter() -> Shutter:
     return shutter
 
 
-async def test_shutter_set_opens_and_closes(shutter: Shutter):
-    await shutter.set(True)
-    assert await shutter.status.get_value() == ShutterStatus.OPEN
-    await shutter.set(False)
-    assert await shutter.status.get_value() == ShutterStatus.CLOSED
-
-
-async def test_shutter_subscription_reports_bool(shutter: Shutter):
-    readings: list[bool] = []
-
-    def callback(reading):
-        readings.append(reading["shutter"]["value"])
-
-    shutter.subscribe_reading(callback)
-    set_mock_value(shutter.status, ShutterStatus.OPEN)
-    shutter.clear_sub(callback)
-    set_mock_value(shutter.status, ShutterStatus.CLOSED)
-    assert readings == [False, True]
-
-
 def test_ensure_open_refuses_to_actuate_by_default(RE: RunEngine, shutter: Shutter):
     with pytest.raises(ValueError, match="shutter is closed"):
         RE(ensure_shutter_open(shutter))
@@ -69,7 +50,8 @@ async def test_ensure_open_and_closed_actuate(
     assert await shutter.status.get_value() == ShutterStatus.OPEN
     RE(ensure_shutter_closed(shutter))
     assert await shutter.status.get_value() == ShutterStatus.CLOSED
-    assert sleeps == [4.0, 4.0]
+    # Settling is the shutter's own set(); the plan adds no sleep.
+    assert sleeps == []
 
 
 def test_ensure_closed_skips_closed_shutter(
@@ -77,15 +59,6 @@ def test_ensure_closed_skips_closed_shutter(
 ):
     RE(ensure_shutter_closed(shutter))
     assert sleeps == []
-
-
-async def test_pps_interlock_acknowledge():
-    async with init_devices(mock=True):
-        pps = PPSShutter("PPS:", name="pps")
-    set_mock_value(pps.interlock_ack.acknowledged, False)
-    await pps.interlock_ack.set(True)
-    get_mock_put(pps.interlock_ack.request).assert_called_once()
-    assert await pps.interlock_ack.acknowledged.get_value()
 
 
 @pytest.fixture
@@ -272,23 +245,24 @@ def test_ensure_open_actuates_fast_shutter(
     assert [c.args[0] for c in puts] == [-20.0, 20.0]
 
 
-def test_fast_shutter_sleeps_for_its_short_settle_time(
-    RE: RunEngine, fast: FastShutter, sleeps: list[float]
-):
-    assert FastShutter.settle_time == 0.05
-    RE(ensure_shutter_open(fast, allow_actuation=True))
-    assert sleeps == [0.05]
-
-
-def test_explicit_sleep_time_overrides_settle_time(
+def test_explicit_sleep_time_sleeps_after_actuation(
     RE: RunEngine, fast: FastShutter, sleeps: list[float]
 ):
     RE(ensure_shutter_open(fast, allow_actuation=True, sleep_time=1.0))
     assert sleeps == [1.0]
 
 
-def test_mixed_shutters_sleep_for_the_slowest_actuated(
-    RE: RunEngine, fast: FastShutter, shutter: Shutter, sleeps: list[float]
+async def test_ensure_open_accepts_open_shutter_with_its_own_status_values(
+    RE: RunEngine,
 ):
-    RE(ensure_shutter_open([fast, shutter], allow_actuation=True))
-    assert sleeps == [Shutter.settle_time]
+    # nslsii's Shutter takes a status enum whose values aren't "Open"/"Not Open".
+    from ophyd_async.core import StrictEnum
+
+    class ValveStatus(StrictEnum):
+        OPEN = "Not Closed"
+        CLOSED = "Closed"
+
+    async with init_devices(mock=True):
+        valve = Shutter("GV:", name="valve", status_enum=ValveStatus)
+    set_mock_value(valve.status, ValveStatus.OPEN)
+    RE(ensure_shutter_open(valve))

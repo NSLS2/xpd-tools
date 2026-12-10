@@ -14,7 +14,8 @@ from ophyd_async.core import (
 from ophyd_async.epics.adcore import AreaDetector
 from ophyd_async.fastcs.panda import HDFPanda
 
-from xpd_tools.detectors.utils import get_detector_acq_times
+from xpd_tools.devices import FlyscanMotor
+from xpd_tools.devices.detectors.utils import get_detector_acq_times
 
 from ..flyers import (
     SingleAxisFlyableLogic,
@@ -23,7 +24,6 @@ from ..flyers import (
     construct_fly_info_models,
     default_ttl_out,
 )
-from ..motors import FlyscanMotor
 
 logger = logging.getLogger(__name__)
 

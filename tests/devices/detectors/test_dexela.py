@@ -13,7 +13,7 @@ from ophyd_async.core import (
 )
 from ophyd_async.epics.adcore import ADImageMode, ADWriterFactory
 
-from xpd_tools.detectors.dexela import DexelaDetector, DexelaTriggerMode
+from xpd_tools.devices import DexelaDetector, DexelaTriggerMode
 
 
 @pytest.fixture
