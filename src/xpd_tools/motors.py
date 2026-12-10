@@ -3,11 +3,9 @@
 from xpd_tools.devices.motors import (
     FlyscanMotor,
     RotationMotor,
-    VelocityRespectingMotorMock,
 )
 
 __all__ = [
     "FlyscanMotor",
     "RotationMotor",
-    "VelocityRespectingMotorMock",
 ]

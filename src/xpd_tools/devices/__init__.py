@@ -39,7 +39,6 @@ from .detectors import (
 from .motors import (
     FlyscanMotor,
     RotationMotor,
-    VelocityRespectingMotorMock,
 )
 from .pumps import (
     DDSSyringeAxis,
@@ -118,7 +117,6 @@ __all__ = [
     "UVVisLightPath",
     "UVVisLightPathMock",
     "validate_pump_settings",
-    "VelocityRespectingMotorMock",
     "VimbaDetector",
     "VimbaDriverIO",
     "VimbaExposeOutModeAlvium",
