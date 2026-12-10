@@ -250,3 +250,19 @@ def test_explicit_sleep_time_sleeps_after_actuation(
 ):
     RE(ensure_shutter_open(fast, allow_actuation=True, sleep_time=1.0))
     assert sleeps == [1.0]
+
+
+async def test_ensure_open_accepts_open_shutter_with_its_own_status_values(
+    RE: RunEngine,
+):
+    # nslsii's Shutter takes a status enum whose values aren't "Open"/"Not Open".
+    from ophyd_async.core import StrictEnum
+
+    class ValveStatus(StrictEnum):
+        OPEN = "Not Closed"
+        CLOSED = "Closed"
+
+    async with init_devices(mock=True):
+        valve = Shutter("GV:", name="valve", status_enum=ValveStatus)
+    set_mock_value(valve.status, ValveStatus.OPEN)
+    RE(ensure_shutter_open(valve))

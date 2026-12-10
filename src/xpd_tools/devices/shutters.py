@@ -8,7 +8,7 @@ from collections.abc import Callable, Hashable, Sequence
 
 from bluesky import plan_stubs as bps
 from bluesky.protocols import Reading, Subscribable
-from nslsii.ophyd_async.devices import Shutter, ShutterStatus
+from nslsii.ophyd_async.devices import Shutter
 from ophyd_async.core import (
     DEFAULT_TIMEOUT,
     AsyncMovable,
@@ -367,12 +367,13 @@ def ensure_shutter_state(
     for s in shutters:
         shutter_statuses.append((yield from bps.rd(s.status)))
 
-    # Anything but the desired state, such as a fast shutter's UNKNOWN, counts
-    # as not there.
-    target = ShutterStatus.OPEN if desired_state else ShutterStatus.CLOSED
+    # Each shutter's status enum has its own OPEN and CLOSED members (nslsii's
+    # Shutter takes a status_enum). Anything but the desired one, such as a fast
+    # shutter's UNKNOWN, counts as not there.
+    member = "OPEN" if desired_state else "CLOSED"
     actuated: list[AnyShutter] = []
     for s, status in zip(shutters, shutter_statuses, strict=True):
-        if status != target:
+        if status != getattr(type(status), member):
             if allow_actuation:
                 yield from bps.abs_set(s, desired_state, group=group, wait=False)
                 actuated.append(s)
