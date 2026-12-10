@@ -11,7 +11,7 @@ from ophyd_async.core import (
     set_mock_value,
 )
 
-from xpd_tools.devices.pumps import DDSSyringeController, UltraSyringePump
+from xpd_tools.devices import DDSSyringeController, UltraSyringePump
 from xpd_tools.plans.pump_plans import (
     clear_pumps,
     configure_infusion,

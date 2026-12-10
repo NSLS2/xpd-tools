@@ -10,7 +10,7 @@ from bluesky import plan_stubs as bps
 from bluesky import preprocessors as bpp
 from ophyd_async.core import wait_for_value
 
-from ..devices.pumps import (
+from ..devices import (
     DDSSyringeAxis,
     DDSSyringeController,
     UltraSyringePump,

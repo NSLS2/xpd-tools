@@ -13,10 +13,8 @@ from ophyd_async.core import (
 )
 from ophyd_async.epics.adcore import ADImageMode, ADWriterFactory
 
-from xpd_tools.detectors.emergent_vision import (
-    EmergentVisionDetector,
-    framerate_for_period,
-)
+from xpd_tools.devices import EmergentVisionDetector
+from xpd_tools.devices.detectors.emergent_vision import framerate_for_period
 
 
 @pytest.fixture

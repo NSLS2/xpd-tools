@@ -11,8 +11,7 @@ from bluesky import Msg
 from bluesky.run_engine import RunEngine
 from ophyd_async.core import callback_on_mock_put, init_devices
 
-from xpd_tools.detectors import QEPro
-from xpd_tools.devices.light_path import UVVisLightPath
+from xpd_tools.devices import QEPro, UVVisLightPath
 from xpd_tools.plans.qepro_plans import (
     configure_qepro,
     measure_absorbance,

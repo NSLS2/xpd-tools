@@ -35,7 +35,7 @@ from tiled.client import from_uri
 from tiled.client.container import Container
 from tiled.server import SimpleTiledServer
 
-from xpd_tools.devices.light_path import UVVisLightPath
+from xpd_tools.devices import UVVisLightPath
 
 _ALLOWED_PYTEST_TASKS = {"async_finalizer", "async_setup", "async_teardown"}
 

@@ -14,9 +14,9 @@ from ophyd_async.core import (
 from ophyd_async.epics.adcore import AreaDetector
 from ophyd_async.fastcs.panda import HDFPanda
 
-from xpd_tools.detectors.utils import get_detector_acq_times
+from xpd_tools.devices.detectors.utils import get_detector_acq_times
 
-from ..devices.motors import FlyscanMotor
+from ..devices import FlyscanMotor
 from ..flyers import (
     SingleAxisFlyableLogic,
     SingleAxisFlyscanInfo,

@@ -1,6 +1,6 @@
-"""Moved to :mod:`xpd_tools.devices.shutter`; kept so existing imports still work."""
+"""Old import path, kept working; the code is in :mod:`xpd_tools.devices`."""
 
-from xpd_tools.devices.shutter import (
+from xpd_tools.devices.shutters.shutter import (
     FAST_SHUTTER_SWITCH_MADE,
     FastShutter,
     FastShutterStatus,

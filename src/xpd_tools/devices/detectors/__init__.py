@@ -36,7 +36,6 @@ from .prosilica import (
     ProsilicaTriggerEvent,
     ProsilicaTriggerMode,
 )
-from .qepro import QEPro, QEProTEC
 from .vimba import (
     VimbaDetector,
     VimbaDriverIO,
@@ -72,8 +71,6 @@ __all__ = [
     "ProsilicaLegacyDriverIO",
     "ProsilicaTriggerEvent",
     "ProsilicaTriggerMode",
-    "QEPro",
-    "QEProTEC",
     "VimbaDetector",
     "VimbaDriverIO",
     "VimbaExposeOutModeAlvium",

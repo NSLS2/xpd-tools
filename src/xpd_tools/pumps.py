@@ -1,6 +1,6 @@
-"""Moved to :mod:`xpd_tools.devices.pumps`; kept so existing imports still work."""
+"""Old import path, kept working; the code is in :mod:`xpd_tools.devices`."""
 
-from xpd_tools.devices.pumps import (
+from xpd_tools.devices.pumps.pumps import (
     DDSSyringeAxis,
     DDSSyringeAxisMock,
     DDSSyringeController,

@@ -28,8 +28,7 @@ from panda_sim import (
     add_pcomp_inp,
 )
 
-from xpd_tools.detectors.pilatus4 import Pilatus4Detector
-from xpd_tools.devices.motors import RotationMotor
+from xpd_tools.devices import Pilatus4Detector, RotationMotor
 from xpd_tools.plans import single_axis_flyscan
 
 NUM_IMAGES = 11
