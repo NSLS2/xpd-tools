@@ -1,6 +1,6 @@
-"""Syringe pump device classes for 28-ID-2 — re-exported from xpd_tools.pumps."""
+"""Syringe pump device classes for 28-ID-2 — re-exported from xpd_tools.devices."""
 
-from xpd_tools.pumps import (
+from xpd_tools.devices import (
     DDSSyringeAxis,
     DDSSyringeController,
     UltraSyringePump,
