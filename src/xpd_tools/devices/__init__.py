@@ -1,4 +1,7 @@
-"""Ophyd-async devices for XPD, grouped by type."""
+"""Ophyd-async devices for XPD.
+
+Devices that ophyd-async or nslsii provide are imported from there, not from here.
+"""
 
 from .detectors import (
     DexelaBinningMode,
@@ -33,11 +36,6 @@ from .detectors import (
     VimbaTriggerSourceAlvium,
     switch_panda_configuration,
 )
-from .machine import (
-    MockStorageRing,
-    NSLS2OpsMode,
-    NSLS2StorageRing,
-)
 from .motors import (
     FlyscanMotor,
     RotationMotor,
@@ -58,13 +56,7 @@ from .shutters import (
     FAST_SHUTTER_SWITCH_MADE,
     FastShutter,
     FastShutterStatus,
-    InterlockAcknowledge,
     MockFastShutter,
-    MockInterlockAcknowledge,
-    MockShutter,
-    PPSShutter,
-    Shutter,
-    ShutterStatus,
     ensure_shutter_closed,
     ensure_shutter_open,
     ensure_shutter_state,
@@ -97,13 +89,7 @@ __all__ = [
     "FastShutter",
     "FastShutterStatus",
     "FlyscanMotor",
-    "InterlockAcknowledge",
     "MockFastShutter",
-    "MockInterlockAcknowledge",
-    "MockShutter",
-    "MockStorageRing",
-    "NSLS2OpsMode",
-    "NSLS2StorageRing",
     "PandAConfiguration",
     "Pilatus4CompressionAlgo",
     "Pilatus4DataSource",
@@ -113,7 +99,6 @@ __all__ = [
     "Pilatus4HDF5Format",
     "Pilatus4ROIMode",
     "Pilatus4TriggerMode",
-    "PPSShutter",
     "ProsilicaDetector",
     "ProsilicaDriverIO",
     "ProsilicaExposureMode",
@@ -127,8 +112,6 @@ __all__ = [
     "rate_limits",
     "rate_unit_converter",
     "RotationMotor",
-    "Shutter",
-    "ShutterStatus",
     "switch_panda_configuration",
     "UltraSyringePump",
     "UltraSyringePumpMock",

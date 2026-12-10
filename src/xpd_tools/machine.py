@@ -1,6 +1,6 @@
-"""Old import path, kept working; the code is in :mod:`xpd_tools.devices`."""
+"""Old import path, kept working; the devices are now nslsii's or xpd-tools'."""
 
-from xpd_tools.devices.machine.machine import (
+from nslsii.ophyd_async.devices import (
     MockStorageRing,
     NSLS2OpsMode,
     NSLS2StorageRing,

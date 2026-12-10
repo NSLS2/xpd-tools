@@ -1,161 +1,28 @@
-"""Shutter devices and plan stubs, ported from hextools."""
+"""XPD's fast shutter, and plan stubs that check or set any shutter's state.
+
+The photon and PPS shutters are nslsii's (`nslsii.ophyd_async.devices`).
+"""
 
 import asyncio
-import random
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Sequence
 
 from bluesky import plan_stubs as bps
 from bluesky.protocols import Reading, Subscribable
+from nslsii.ophyd_async.devices import Shutter, ShutterStatus
 from ophyd_async.core import (
     DEFAULT_TIMEOUT,
     AsyncMovable,
     AsyncStatus,
-    Device,
     DeviceMock,
     StrictEnum,
-    callback_on_mock_execute,
-    callback_on_mock_put,
     default_mock_class,
     derived_signal_r,
     observe_signals_value,
     set_mock_value,
     wait_for_value,
 )
-from ophyd_async.epics.core import (
-    EpicsDevice,
-    epics_signal_r,
-    epics_signal_rw,
-    epics_triggerable_command,
-)
+from ophyd_async.epics.core import EpicsDevice, epics_signal_r
 from ophyd_async.epics.motor import Motor
-
-
-class ShutterStatus(StrictEnum):
-    """Shutter position status reported by EPICS."""
-
-    OPEN = "Open"
-    CLOSED = "Not Open"
-
-
-class MockShutter(DeviceMock["Shutter"]):
-    """Mock shutter that flips status after a random 0-3 s actuation delay."""
-
-    async def connect(self, device: "Shutter") -> None:
-        set_mock_value(device.status, ShutterStatus.CLOSED)
-
-        async def _actuate(target: ShutterStatus) -> None:
-            await asyncio.sleep(random.uniform(0.0, 3.0))
-            set_mock_value(device.status, target)
-
-        async def _open() -> None:
-            await _actuate(ShutterStatus.OPEN)
-
-        async def _close() -> None:
-            await _actuate(ShutterStatus.CLOSED)
-
-        callback_on_mock_execute(device.open_cmd, _open)
-        callback_on_mock_execute(device.close_cmd, _close)
-
-
-@default_mock_class(MockShutter)
-class Shutter(EpicsDevice, Subscribable[bool], AsyncMovable[bool]):
-    """Shutter device.
-
-    Parameters
-    ----------
-    prefix : str
-        The PV prefix of the shutter, e.g. ``XF:28IDA-PPS{PSh}``.
-    name : str, default ""
-        The name of the device.
-
-    Attributes
-    ----------
-    status : EpicsSignalRO[bool]
-        Readback of the shutter status (True for open, False for closed)
-    open_cmd : EpicsTriggerableCommand
-        Command to open the shutter
-    close_cmd : EpicsTriggerableCommand
-        Command to close the shutter
-    settle_time : float
-        Seconds the ensure_shutter_* plans sleep after actuating this shutter,
-        once its status reports the new state (class attribute; may be
-        overridden per instance).
-    """
-
-    settle_time: float = 4.0
-
-    def __init__(self, prefix: str, name: str = ""):
-        super().__init__(prefix, name=name)
-        self.status = epics_signal_r(ShutterStatus, f"{prefix}Pos-Sts")
-        self.open_cmd = epics_triggerable_command(f"{prefix}Cmd:Opn-Cmd")
-        self.close_cmd = epics_triggerable_command(f"{prefix}Cmd:Cls-Cmd")
-        # Maps a user callback to the status-signal wrapper registered for it.
-        self._sub_translators: dict[
-            Callable[[dict[str, Reading[bool]]], None],
-            Callable[[dict[str, Reading[ShutterStatus]]], None],
-        ] = {}
-
-    @AsyncStatus.wrap
-    async def set(self, value: bool):
-        """Set the state of the shutter.
-
-        Parameters
-        ----------
-        value : bool
-            The desired state of the shutter (True for open, False for closed)
-
-        Returns
-        -------
-        AsyncStatus
-            An object representing the status of the set operation.
-        """
-        await self._command(value)
-        await wait_for_value(
-            self.status,
-            ShutterStatus.OPEN if value else ShutterStatus.CLOSED,
-            timeout=DEFAULT_TIMEOUT,
-        )
-
-    async def _command(self, value: bool) -> None:
-        """Send the open (True) or close (False) command."""
-        await (self.open_cmd if value else self.close_cmd).execute()
-
-    def subscribe_reading(
-        self, function: Callable[[dict[str, Reading[bool]]], None]
-    ) -> None:
-        """Subscribe to changes in the shutter status.
-
-        Parameters
-        ----------
-        function : Callable[[dict[str, Reading[bool]]], None]
-            A function to call with the new shutter status (as a dictionary of readings)
-        """
-
-        def _translate(readings: dict[str, Reading[ShutterStatus]]) -> None:
-            """Translate readings from ShutterStatus to bool."""
-            # The status signal emits a single reading; re-key it under the shutter.
-            translated: dict[str, Reading[bool]] = {}
-            for reading in readings.values():
-                translated[self.name] = {
-                    **reading,
-                    "value": reading["value"] == ShutterStatus.OPEN,
-                }
-            function(translated)
-
-        self._sub_translators[function] = _translate
-        self.status.subscribe_reading(_translate)
-
-    def clear_sub(self, function: Callable[[dict[str, Reading[bool]]], None]) -> None:
-        """Remove a subscription previously passed to `subscribe_reading`.
-
-        Parameters
-        ----------
-        function : Callable[[dict[str, Reading[bool]]], None]
-            The callback to remove.
-        """
-        translator = self._sub_translators.pop(function)
-        self.status.clear_sub(translator)
-
 
 #: The raw value of a fast shutter position switch when the shutter is in that
 #: position: the switches read "SW Low" (False) when made.
@@ -168,7 +35,7 @@ def _made(raw: bool) -> bool:
 
 
 class FastShutterStatus(StrictEnum):
-    """Fast shutter status; equal to the `ShutterStatus` member of the same value.
+    """Fast shutter status; equal to nslsii's `ShutterStatus` member of the same value.
 
     ``UNKNOWN`` is anything the switches and motor do not positively agree on, so
     `ensure_shutter_state` actuates it whether it is asked to open or close.
@@ -234,7 +101,7 @@ class MockFastShutter(DeviceMock["FastShutter"]):
 
 
 @default_mock_class(MockFastShutter)
-class FastShutter(Shutter):
+class FastShutter(EpicsDevice, Subscribable[bool], AsyncMovable[bool]):
     """The XPD-D fast shutter, driven by moving its rotation motor.
 
     The IOC's open/close command records are not used: the shutter moves its
@@ -277,7 +144,7 @@ class FastShutter(Shutter):
         Open or closed only when both switches and the motor agree, otherwise
         ``UNKNOWN``.
     settle_time : float
-        Seconds the ensure_shutter_* plans sleep after actuating; very short
+        Seconds `set` waits after the switches confirm a move; very short
         because the status already comes from the position switches.
     """
 
@@ -300,8 +167,7 @@ class FastShutter(Shutter):
         self.open_position = open_position
         self.closed_position = closed_position
         self.tolerance = tolerance
-        # Skip Shutter.__init__, whose PVs this shutter does not have.
-        EpicsDevice.__init__(self, prefix, name=name)
+        super().__init__(prefix, name=name)
         self.motor = Motor(f"{prefix}Mtr")
         self.open_switch = epics_signal_r(bool, f"{switch_prefix}Sw:Opn1-Sts")
         self.closed_switch = epics_signal_r(bool, f"{switch_prefix}Sw:Cls1-Sts")
@@ -314,7 +180,11 @@ class FastShutter(Shutter):
             closed_position=closed_position,
             tolerance=tolerance,
         )
-        self._sub_translators = {}
+        # Maps a user callback to the status-signal wrapper registered for it.
+        self._sub_translators: dict[
+            Callable[[dict[str, Reading[bool]]], None],
+            Callable[[dict[str, Reading[FastShutterStatus]]], None],
+        ] = {}
         # Name the children now that they exist (see set_name).
         self.set_name(name)
 
@@ -330,6 +200,57 @@ class FastShutter(Shutter):
         if not name:
             for attr_name, child in self.children():
                 child.set_name(attr_name, child_name_separator=child_name_separator)
+
+    @AsyncStatus.wrap
+    async def set(self, value: bool):
+        """Open (True) or close (False) the shutter, then wait `settle_time`.
+
+        Parameters
+        ----------
+        value : bool
+            The desired state of the shutter (True for open, False for closed).
+        """
+        await self._command(value)
+        await wait_for_value(
+            self.status,
+            FastShutterStatus.OPEN if value else FastShutterStatus.CLOSED,
+            timeout=DEFAULT_TIMEOUT,
+        )
+        await asyncio.sleep(self.settle_time)
+
+    def subscribe_reading(
+        self, function: Callable[[dict[str, Reading[bool]]], None]
+    ) -> None:
+        """Subscribe to whether the shutter is open, read under the shutter's name.
+
+        Parameters
+        ----------
+        function : Callable[[dict[str, Reading[bool]]], None]
+            A function to call with the new reading.
+        """
+
+        def _translate(readings: dict[str, Reading[FastShutterStatus]]) -> None:
+            translated: dict[str, Reading[bool]] = {}
+            for reading in readings.values():
+                translated[self.name] = {
+                    **reading,
+                    "value": reading["value"] == FastShutterStatus.OPEN,
+                }
+            function(translated)
+
+        self._sub_translators[function] = _translate
+        self.status.subscribe_reading(_translate)
+
+    def clear_sub(self, function: Callable[[dict[str, Reading[bool]]], None]) -> None:
+        """Remove a subscription previously passed to `subscribe_reading`.
+
+        Parameters
+        ----------
+        function : Callable[[dict[str, Reading[bool]]], None]
+            The callback to remove.
+        """
+        translator = self._sub_translators.pop(function)
+        self.status.clear_sub(translator)
 
     async def _command(self, value: bool) -> None:
         """Open or close, confirmed by the switches, then check the position.
@@ -408,61 +329,11 @@ class FastShutter(Shutter):
         )
 
 
-class MockInterlockAcknowledge(DeviceMock["InterlockAcknowledge"]):
-    """Mock interlock whose status follows the acknowledge request at once."""
-
-    async def connect(self, device: "InterlockAcknowledge") -> None:
-        acknowledged = device.acknowledged
-        set_mock_value(acknowledged, True)
-        callback_on_mock_put(
-            device.request, lambda value, **_: set_mock_value(acknowledged, value)
-        )
-
-
-@default_mock_class(MockInterlockAcknowledge)
-class InterlockAcknowledge(Device, AsyncMovable[bool]):
-    """A PPS shutter's interlock acknowledge.
-
-    Setting True acknowledges the interlock and waits until the PPS reports it
-    acknowledged; nothing is written if it already is.
-
-    Attributes
-    ----------
-    request : EpicsSignalRW[bool]
-        The acknowledge request (``Intlk:Ack-Sel``).
-    acknowledged : EpicsSignalR[bool]
-        Whether the interlock is acknowledged (``Intlk:Ack-Sts``).
-    """
-
-    def __init__(self, prefix: str, name: str = ""):
-        self.request = epics_signal_rw(bool, f"{prefix}Intlk:Ack-Sel")
-        self.acknowledged = epics_signal_r(bool, f"{prefix}Intlk:Ack-Sts")
-        super().__init__(name=name)
-
-    @AsyncStatus.wrap
-    async def set(self, value: bool):
-        if await self.acknowledged.get_value() == value:
-            return
-        await self.request.set(value)
-        await wait_for_value(self.acknowledged, value, timeout=DEFAULT_TIMEOUT)
-
-
-class PPSShutter(Shutter):
-    """PPS shutter whose interlock must be acknowledged after it trips.
-
-    Attributes
-    ----------
-    interlock_ack : InterlockAcknowledge
-        Move it to True to acknowledge the interlock.
-    """
-
-    def __init__(self, prefix: str, name: str = ""):
-        self.interlock_ack = InterlockAcknowledge(prefix)
-        super().__init__(prefix, name=name)
+AnyShutter = Shutter | FastShutter
 
 
 def ensure_shutter_state(
-    shutter: Shutter | list[Shutter],
+    shutter: AnyShutter | Sequence[AnyShutter],
     desired_state: bool,
     allow_actuation: bool = False,
     group: Hashable | None = None,
@@ -473,7 +344,7 @@ def ensure_shutter_state(
 
     Parameters
     ----------
-    shutter : Shutter | list[Shutter]
+    shutter : Shutter | FastShutter | Sequence
         shutter(s) to guarantee the state of.
     desired_state : bool
         the state of the shutter (True for open, False for closed)
@@ -485,11 +356,11 @@ def ensure_shutter_state(
     wait : bool, default True
         whether to wait for the shutter to reach the desired state after actuation
     sleep_time : float | None, optional
-        the time to sleep to ensure the shutter has reached the desired state.
-        By default the longest `Shutter.settle_time` of the shutters that were
-        actuated is used.
+        Extra seconds to sleep after the actuated shutters report the desired
+        state. By default none: each shutter's own `set` already waits its
+        settle time.
     """
-    shutters = shutter if isinstance(shutter, list) else [shutter]
+    shutters = list(shutter) if isinstance(shutter, Sequence) else [shutter]
 
     # Listed in order rather than keyed by name: unnamed shutters share "".
     shutter_statuses = []
@@ -499,7 +370,7 @@ def ensure_shutter_state(
     # Anything but the desired state, such as a fast shutter's UNKNOWN, counts
     # as not there.
     target = ShutterStatus.OPEN if desired_state else ShutterStatus.CLOSED
-    actuated: list[Shutter] = []
+    actuated: list[AnyShutter] = []
     for s, status in zip(shutters, shutter_statuses, strict=True):
         if status != target:
             if allow_actuation:
@@ -513,16 +384,12 @@ def ensure_shutter_state(
 
     if wait and actuated:
         yield from bps.wait(group=group, timeout=DEFAULT_TIMEOUT)
-
-        # It seems that the shutter status in EPICS is not reliable enough to
-        # consider the shutter fully opened/closed, so wait some extra time.
-        if sleep_time is None:
-            sleep_time = max(s.settle_time for s in actuated)
-        yield from bps.sleep(sleep_time)
+        if sleep_time:
+            yield from bps.sleep(sleep_time)
 
 
 def ensure_shutter_open(
-    shutter: Shutter | list[Shutter],
+    shutter: AnyShutter | Sequence[AnyShutter],
     allow_actuation: bool = False,
     group: Hashable | None = None,
     wait: bool = True,
@@ -532,7 +399,7 @@ def ensure_shutter_open(
 
     Parameters
     ----------
-    shutter : Shutter | list[Shutter]
+    shutter : Shutter | FastShutter | Sequence
         shutter(s) to guarantee the state of.
     allow_actuation : bool, default False
         whether to allow the plan to actuate the shutter if it is not in the
@@ -542,9 +409,9 @@ def ensure_shutter_open(
     wait : bool, default True
         whether to wait for the shutter to reach the desired state after actuation
     sleep_time : float | None, optional
-        the time to sleep to ensure the shutter has reached the desired state.
-        By default the longest `Shutter.settle_time` of the shutters that were
-        actuated is used.
+        Extra seconds to sleep after the actuated shutters report the desired
+        state. By default none: each shutter's own `set` already waits its
+        settle time.
     """
     yield from ensure_shutter_state(
         shutter,
@@ -557,7 +424,7 @@ def ensure_shutter_open(
 
 
 def ensure_shutter_closed(
-    shutter: Shutter | list[Shutter],
+    shutter: AnyShutter | Sequence[AnyShutter],
     allow_actuation: bool = True,
     group: Hashable | None = None,
     wait: bool = True,
@@ -567,7 +434,7 @@ def ensure_shutter_closed(
 
     Parameters
     ----------
-    shutter : Shutter | list[Shutter]
+    shutter : Shutter | FastShutter | Sequence
         shutter(s) to guarantee the state of.
     allow_actuation : bool, default True
         whether to allow the plan to actuate the shutter if it is not in the
@@ -577,9 +444,9 @@ def ensure_shutter_closed(
     wait : bool, default True
             whether to wait for the shutter to reach the desired state after actuation
     sleep_time : float | None, optional
-        the time to sleep to ensure the shutter has reached the desired state.
-        By default the longest `Shutter.settle_time` of the shutters that were
-        actuated is used.
+        Extra seconds to sleep after the actuated shutters report the desired
+        state. By default none: each shutter's own `set` already waits its
+        settle time.
     """
     yield from ensure_shutter_state(
         shutter,

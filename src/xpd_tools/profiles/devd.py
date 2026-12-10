@@ -329,8 +329,10 @@ with init_devices(mock=XPDTOOLS_RUNNING_IN_CI):
 with init_devices(mock=True):
     # The tomo plans only check that the front-end and photon shutters are open,
     # and open and close the fast shutter. Pass use_shutter=False to skip them.
-    fe_shutter = Shutter("XF:28ID-PPS{Sh:FE}", name="fe_shutter")
-    photon_shutter = Shutter("XF:28IDA-PPS{PSh}", name="photon_shutter")
+    fe_shutter = Shutter("XF:28ID-PPS{Sh:FE}", name="fe_shutter", settle_time=4.0)
+    photon_shutter = Shutter(
+        "XF:28IDA-PPS{PSh}", name="photon_shutter", settle_time=4.0
+    )
     fast_shutter = FastShutter(name="fast_shutter")
 
 
