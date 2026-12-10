@@ -296,3 +296,19 @@ def test_tomo_flyscan_missed_frames(
         with pytest.raises(expected):
             RE(plan)
         assert collected == []
+
+
+async def test_shutters_resolver_accepts_fast_shutter():
+    # The profiles build XPD's fast shutter as FastShutter, not nslsii's Shutter.
+    from ophyd_async.core import init_devices
+
+    from xpd_tools.devices import FastShutter
+    from xpd_tools.shutter import Shutter
+
+    async with init_devices(mock=True):
+        fe = Shutter("FE:", name="fe_shutter")
+        photon = Shutter("PH:", name="photon_shutter")
+        fast = FastShutter(name="fast_shutter")
+    beam_shutters, resolved = flyscans._shutters(True, fe, photon, fast)
+    assert beam_shutters == [fe, photon]
+    assert resolved is fast

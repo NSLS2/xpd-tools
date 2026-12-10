@@ -20,7 +20,7 @@ from ophyd_async.core import (
 )
 
 from xpd_tools.optimization.devices import HalideDevices
-from xpd_tools.pumps import (
+from xpd_tools.devices import (
     DDSSyringeAxis,
     DDSSyringeAxisMock,
     UltraSyringePump,

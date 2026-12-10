@@ -2,10 +2,8 @@ from enum import Enum
 
 import pytest
 
-from xpd_tools.detectors.panda import (
-    PandAConfiguration,
-    PandASettingsProvider,
-)
+from xpd_tools.devices import PandAConfiguration
+from xpd_tools.devices.detectors.panda import PandASettingsProvider
 
 
 def test_dynamic_config_enum_populated() -> None:

@@ -11,12 +11,12 @@ from ophyd_async.core import (
 )
 from ophyd_async.epics.adcore import ADWriterFactory
 
-from xpd_tools.detectors.vimba import (
-    VIMBA_READOUT_TIME,
+from xpd_tools.devices import (
     VimbaDetector,
     VimbaExposeOutModeAlvium,
     VimbaTriggerSourceAlvium,
 )
+from xpd_tools.devices.detectors.vimba import VIMBA_READOUT_TIME
 
 
 async def _make(tmp_path: Path, trigger_input: VimbaTriggerSourceAlvium):

@@ -12,7 +12,7 @@ from bluesky.run_engine import RunEngine
 from ophyd import Signal
 from ophyd_async.core import init_devices
 
-from xpd_tools.detectors import QEPro
+from xpd_tools.devices import QEPro
 from xpd_tools.optimization.devices import connect_halide_devices
 from xpd_tools.optimization.legacy.devices import (
     FakeAreaDetector,

@@ -1,6 +1,6 @@
 """Devices for the 28-ID-2 C-hutch halide perovskite rig.
 
-The syringe pumps are xpd-tools' ophyd-async classes (`xpd_tools.pumps`); the rest
+The syringe pumps are xpd-tools' ophyd-async classes (`xpd_tools.devices`); the rest
 are still regular-ophyd classes in this subpackage:
   qepro.py   -- QEPro spectrometer
   lights.py  -- LED, UV_shutter, fast shutter (EpicsMotor)
@@ -21,7 +21,7 @@ from ophyd_async.plan_stubs import ensure_connected
 
 from xpd_tools.optimization.devices.lights import LED, FastShutter, UVShutter
 from xpd_tools.optimization.devices.qepro import QEPro
-from xpd_tools.pumps import DDSSyringeController, UltraSyringePump
+from xpd_tools.devices import DDSSyringeController, UltraSyringePump
 
 __all__ = [
     "ConnectionReport",

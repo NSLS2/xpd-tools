@@ -148,6 +148,25 @@ def test_ensure_available_looks_in_ipython_namespace(monkeypatch):
         utils.ensure_available(_Thing, None, "other")
 
 
+class _OtherThing:
+    pass
+
+
+def test_ensure_available_accepts_any_of_several_types(monkeypatch):
+    from types import SimpleNamespace
+
+    import xpd_tools.utils as utils
+
+    # E.g. a fast shutter that is either nslsii's Shutter or XPD's FastShutter.
+    other = _OtherThing()
+    shell = SimpleNamespace(user_ns={"fast_shutter": other})
+    monkeypatch.setattr(utils, "get_ipython", lambda: shell)
+    types = (_Thing, _OtherThing)
+    assert utils.ensure_available(types, None, "fast_shutter") is other
+    with pytest.raises(TypeError, match="must be of type _Thing or _OtherThing"):
+        utils.ensure_available(types, 5, "fast_shutter")  # type: ignore[arg-type]
+
+
 def test_ensure_available_without_ipython(monkeypatch):
     import xpd_tools.utils as utils
 
