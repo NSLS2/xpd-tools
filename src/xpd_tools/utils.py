@@ -9,7 +9,7 @@ from bluesky.run_engine import RunEngine
 from IPython.core.getipython import get_ipython
 from IPython.terminal.interactiveshell import TerminalInteractiveShell
 from IPython.terminal.prompts import Prompts
-from nslsii import configure_bluesky_json_logging
+from nslsii import configure_bluesky_json_logging, configure_bluesky_tracing
 from nslsii.sync_experiment import sync_experiment
 from nslsii.utils import open_redis_client
 from pygments.token import Token
@@ -71,8 +71,13 @@ def initialize_run_engine() -> RunEngine:
         RedisJSONDict(open_redis_client(redis_ssl=True), "")  # type: ignore (TODO: Loosen type of RE.md to Mapping from dict)
     )
     # Write bluesky, ophyd, ophyd-async, nslsii and IPython logs and a summary of every
-    # document to /var/log/bluesky, from where they reach Loki (Grafana loki-bluesky).
+    # document as JSON lines in /var/log/bluesky, which the facility's log collection
+    # reads, and send this session's OpenTelemetry spans (runs, messages, status
+    # objects) to the collector on this host, as service "xpd-tools" unless
+    # OTEL_SERVICE_NAME is set.
     configure_bluesky_json_logging(ipython=get_ipython(), RE=RE)
+    os.environ.setdefault("OTEL_SERVICE_NAME", "xpd-tools")
+    configure_bluesky_tracing()
     return RE
 
 
