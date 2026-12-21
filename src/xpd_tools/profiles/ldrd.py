@@ -4,6 +4,7 @@
 # ///
 """XPD Bluesky profile for the 28-ID-2 beamline at NSLS-II."""
 
+import argparse
 import os
 from pathlib import PurePosixPath
 
@@ -38,6 +39,17 @@ from xpd_tools.devices import (
 from xpd_tools.plans import single_axis_flyscan
 from xpd_tools.utils import ProposalIDPrompt, initialize_run_engine
 
+# `pixi run start --mock` passes --mock here: mock devices and a local Tiled
+# server, the same as XPDTOOLS_RUNNING_IN_CI=true.
+_parser = argparse.ArgumentParser("ldrd profile for xpd-tools.")
+_parser.add_argument(
+    "--mock",
+    action="store_true",
+    help="Run the profile with mock devices and a local Tiled server.",
+)
+if _parser.parse_known_args()[0].mock:
+    os.environ["XPDTOOLS_RUNNING_IN_CI"] = "true"
+
 XPD_TOOLS_RUNNING_IN_CI = (
     os.environ.get("XPDTOOLS_RUNNING_IN_CI", "false").lower() == "true"
 )
@@ -66,7 +78,10 @@ else:
     from tiled.client import simple
 
     tiled_reading_client = tiled_writing_client = c = simple(
-        "/tmp/xpd_tools", api_key="xpd_tools", readable_storage="/tmp/xpd_tools"
+        # Tiled refuses API keys that are not alphanumeric.
+        "/tmp/xpd_tools",
+        api_key="xpdtools",
+        readable_storage="/tmp/xpd_tools",
     )
 
 # Setup writing to the database, buffered so Tiled latency does not block acquisition

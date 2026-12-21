@@ -1,5 +1,6 @@
 """XPD-D Bluesky profile for the 28-ID-2 beamline at NSLS-II."""
 
+import argparse
 import os
 
 # Remove PYEPICS_LIBCA set by the conda epics-base activation script.
@@ -72,6 +73,17 @@ def start_beamtime(proposal_id: int, verbose: bool = True) -> None:
 
 
 # Allow for using env var to run in simulation mode
+# `pixi run start --mock` passes --mock here: mock devices and a local Tiled
+# server, the same as XPDTOOLS_RUNNING_IN_CI=true.
+_parser = argparse.ArgumentParser("xpdd profile for xpd-tools.")
+_parser.add_argument(
+    "--mock",
+    action="store_true",
+    help="Run the profile with mock devices and a local Tiled server.",
+)
+if _parser.parse_known_args()[0].mock:
+    os.environ["XPDTOOLS_RUNNING_IN_CI"] = "true"
+
 XPDTOOLS_RUNNING_IN_CI = (
     os.environ.get("XPDTOOLS_RUNNING_IN_CI", "false").lower() == "true"
 )
