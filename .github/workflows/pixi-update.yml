@@ -20,7 +20,7 @@ jobs:
           persist-credentials: true
 
       - name: Setup pixi
-        uses: prefix-dev/setup-pixi@c0fc44246a2cbec0d0614d5344eb066fc73312d6  # v0.10.0
+        uses: prefix-dev/setup-pixi@a3e634402bcf54842decf553c098ed8bbc737553  # v0.10.0
         with:
           pixi-version: v0.83.0
           cache: false
